@@ -21,7 +21,7 @@ from werkzeug.datastructures import FileStorage
 
 from app_config import get_ark_image_config, get_mysql_config
 from services.miniprogram_moment_image_service import upload_moment_image
-from services.miniprogram_image_prompts import PROMPT_LIMIT
+from services.miniprogram_image_prompts import PROMPT_LIMIT, PROMPTS
 from services import chengwu_pet_badge as badge
 
 # Prompts are intentionally empty until the corresponding style is supplied.
@@ -100,6 +100,8 @@ BADGE_STYLES = {
 采用58mm正圆形徽章构图，1:1画布，猫咪为唯一主体，居中构图，占圆形画面75%—80%。圆形内铺满，无白边，无水印，圆外透明背景，超高清细节。完整保留猫咪头部、耳朵、前爪和主要打坐姿态，重要元素距离裁切边缘至少3mm。'''},
 }
 BADGE_STYLES = {key: BADGE_STYLES[key] for key in ('dunhuang-apsaras', 'lucky-cat', 'cat-cultivator', 'pet-attitude')}
+_felt_preset = next(item for item in PROMPTS if item['id'] == 'felt')
+BADGE_STYLES['felt'] = {'name': _felt_preset['name'], 'prompt': _felt_preset['prompt']}
 BADGE_MODEL = 'doubao-seedream-5-5-261028'
 CAT_CULTIVATOR_CAPTIONS = (
     '不上班，便成仙', '今日功德：没有发疯', '不争不抢，罐罐除外', '正在渡劫，请勿打扰',

@@ -179,8 +179,8 @@ def test_badge_route_and_idempotency(runtime, monkeypatch):
     client, rows, jobs, calls = runtime
     monkeypatch.delenv('CHENGWU_API_KEY', raising=False)
     presets = client.get(URL + '/prompts').json['badge_styles']
-    assert [item['name'] for item in presets] == ['敦煌飞天', '招财猫', '喵系修行者', '毛孩子有脾气']
-    assert [item['available'] for item in presets] == [True, True, True, True]
+    assert [item['name'] for item in presets] == ['敦煌飞天', '招财猫', '喵系修行者', '毛孩子有脾气', '毛毡']
+    assert all(item['available'] for item in presets)
     monkeypatch.setitem(service.BADGE_STYLES, 'pending-test', {'name': '待配置', 'prompt': ''})
     unavailable = client.post(URL, headers={'Authorization': 'Bearer alice'}, data={
         'image': (BytesIO(photo()), 'cat.png'), 'style': 'pending-test', 'request_id': 'r' * 16})
@@ -279,4 +279,16 @@ def test_lucky_cat_uses_fixed_fortune_prompt(runtime, monkeypatch):
     prompt = calls[0][1]['json']['prompt']
     assert prompt == service.BADGE_STYLES['lucky-cat']['prompt']
     assert '好运连连' in prompt and '财源广进' in prompt
+    assert calls[0][1]['json']['model'] == service.BADGE_MODEL
+
+
+def test_felt_badge_uses_existing_prompt_preset(runtime):
+    client, rows, jobs, calls = runtime
+    response = client.post(URL, headers={'Authorization': 'Bearer alice'}, data={
+        'image': (BytesIO(photo()), 'cat.png'), 'style': 'felt', 'request_id': 'w' * 16})
+    assert response.status_code == 202
+    fn, args = jobs.pop()
+    fn(*args)
+    preset = next(item for item in service.PROMPTS if item['id'] == 'felt')
+    assert calls[0][1]['json']['prompt'] == preset['prompt']
     assert calls[0][1]['json']['model'] == service.BADGE_MODEL
