@@ -53,6 +53,6 @@ def get_image_generation(task_id):
 @image_generation_api.get('/prompts')
 def list_image_prompts():
     # Public metadata, available before sign-in; generation still requires auth.
-    styles = service.badge.STYLES if service.badge.api_key() else {}
+    styles = service.BADGE_STYLES
     return jsonify(ok=True, items=list(PROMPTS), prompt_limit=PROMPT_LIMIT,
-                   badge_styles=[dict(id=k, name=v) for k, v in styles.items()])
+                   badge_styles=[dict(id=k, name=v['name'], available=bool(v['prompt'].strip())) for k, v in styles.items()])

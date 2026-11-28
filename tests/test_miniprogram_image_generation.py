@@ -178,22 +178,105 @@ def test_public_prompt_list_and_full_prompt_submission(runtime):
 def test_badge_route_and_idempotency(runtime, monkeypatch):
     client, rows, jobs, calls = runtime
     monkeypatch.delenv('CHENGWU_API_KEY', raising=False)
-    assert client.get(URL + '/prompts').json['badge_styles'] == []
-    monkeypatch.setenv('CHENGWU_API_KEY', 'test')
-    assert len(client.get(URL + '/prompts').json['badge_styles']) == 6
+    presets = client.get(URL + '/prompts').json['badge_styles']
+    assert [item['name'] for item in presets] == ['敦煌飞天', '招财猫', '喵系修行者', '毛孩子有脾气']
+    assert [item['available'] for item in presets] == [True, True, True, True]
+    monkeypatch.setitem(service.BADGE_STYLES, 'pending-test', {'name': '待配置', 'prompt': ''})
+    unavailable = client.post(URL, headers={'Authorization': 'Bearer alice'}, data={
+        'image': (BytesIO(photo()), 'cat.png'), 'style': 'pending-test', 'request_id': 'r' * 16})
+    assert unavailable.status_code == 503
+    assert not jobs and not calls
+    configured = client.post(URL, headers={'Authorization': 'Bearer alice'}, data={
+        'image': (BytesIO(photo()), 'cat.png'), 'style': presets[0]['id'], 'request_id': 'd' * 16})
+    assert configured.status_code == 202
+    fn, args = jobs.pop()
+    fn(*args)
+    assert calls[-1][1]['json']['prompt'] == service.BADGE_STYLES['dunhuang-apsaras']['prompt']
+    assert calls[-1][1]['json']['model'] == service.BADGE_MODEL
+    calls.clear()
+    monkeypatch.setattr(service, 'BADGE_STYLES', {'new-style': {'name': '测试风格', 'prompt': '根据照片绘制徽章'}})
+    assert client.get(URL + '/prompts').json['badge_styles'] == [{'id': 'new-style', 'name': '测试风格', 'available': True}]
 
     def badge_request(style):
         return client.post(URL, headers={'Authorization': 'Bearer alice'}, data={
             'image': (BytesIO(photo()), 'cat.png'), 'style': style, 'request_id': 'r' * 16})
-    def accept(row, content):
-        rows[row['id']]['status'] = 'generating'
-        return service._public(rows[row['id']]), True
-    monkeypatch.setattr(service, '_advance_badge', accept)
     assert badge_request('made-up').status_code == 400
-    task = badge_request('felt-relief').json['item']
-    assert task['status'] == 'generating'
-    assert badge_request('felt-relief').json['item']['id'] == task['id']
+    task = badge_request('new-style').json['item']
+    assert task['status'] == 'pending'
+    assert badge_request('new-style').json['item']['id'] == task['id']
     assert badge_request('korean-flat').status_code == 400
-    assert submit(client, prompt='felt-relief').status_code == 400
-    assert jobs[0][0] == service._finish_badge
-    assert not calls
+    assert submit(client, prompt='根据照片绘制徽章').status_code == 400
+    assert len(jobs) == 1
+    fn, args = jobs.pop()
+    fn(*args)
+    assert calls[0][1]['json']['model'] == 'doubao-seedream-5-5-261028'
+    assert calls[0][1]['json']['prompt'] == '根据照片绘制徽章'
+    assert rows[task['id']]['status'] == 'succeeded'
+
+
+def test_old_badge_task_does_not_call_chengwu(runtime, monkeypatch):
+    client, rows, jobs, calls = runtime
+    task_id = 'a' * 32
+    rows[task_id] = dict(id=task_id, user_id='alice', model=service.badge.MODEL,
+                         status='generating', image_url=None, error=None)
+    monkeypatch.setattr(service, '_advance_badge', lambda *args: pytest.fail('old provider called'))
+    response = client.get(URL + '/' + task_id, headers={'Authorization': 'Bearer alice'})
+    assert response.status_code == 200
+    assert response.json['item']['status'] == 'generating'
+
+
+def test_cat_cultivator_caption_is_selected_once_per_task(runtime, monkeypatch):
+    client, rows, jobs, calls = runtime
+    choices = []
+    def choose(options):
+        choices.append(1)
+        return options[2]
+    monkeypatch.setattr(service.secrets, 'choice', choose)
+    def request():
+        return client.post(URL, headers={'Authorization': 'Bearer alice'}, data={
+            'image': (BytesIO(photo()), 'cat.png'), 'style': 'cat-cultivator', 'request_id': 'c' * 16})
+    first = request()
+    assert first.status_code == 202
+    assert request().json['item']['id'] == first.json['item']['id']
+    assert len(choices) == 1 and len(jobs) == 1
+    fn, args = jobs.pop()
+    fn(*args)
+    prompt = calls[0][1]['json']['prompt']
+    assert '不争不抢，罐罐除外' in prompt and '{caption}' not in prompt
+    assert calls[0][1]['json']['model'] == service.BADGE_MODEL
+
+
+def test_pet_attitude_caption_and_color_are_selected_once(runtime, monkeypatch):
+    client, rows, jobs, calls = runtime
+    choices = []
+    def choose(options):
+        choices.append(options)
+        return options[0]
+    monkeypatch.setattr(service.secrets, 'choice', choose)
+    def request():
+        return client.post(URL, headers={'Authorization': 'Bearer alice'}, data={
+            'image': (BytesIO(photo()), 'cat.png'), 'style': 'pet-attitude', 'request_id': 'l' * 16})
+    first = request()
+    assert first.status_code == 202
+    assert request().json['item']['id'] == first.json['item']['id']
+    assert len(choices) == 2 and len(jobs) == 1
+    fn, args = jobs.pop()
+    fn(*args)
+    prompt = calls[0][1]['json']['prompt']
+    assert '你瞅啥？' in prompt and '柔和天蓝色' in prompt
+    assert '{caption}' not in prompt and '{color}' not in prompt
+    assert calls[0][1]['json']['model'] == service.BADGE_MODEL
+
+
+def test_lucky_cat_uses_fixed_fortune_prompt(runtime, monkeypatch):
+    client, rows, jobs, calls = runtime
+    monkeypatch.setattr(service.secrets, 'choice', lambda _: pytest.fail('fixed prompt must not select a caption'))
+    response = client.post(URL, headers={'Authorization': 'Bearer alice'}, data={
+        'image': (BytesIO(photo()), 'cat.png'), 'style': 'lucky-cat', 'request_id': 'f' * 16})
+    assert response.status_code == 202
+    fn, args = jobs.pop()
+    fn(*args)
+    prompt = calls[0][1]['json']['prompt']
+    assert prompt == service.BADGE_STYLES['lucky-cat']['prompt']
+    assert '好运连连' in prompt and '财源广进' in prompt
+    assert calls[0][1]['json']['model'] == service.BADGE_MODEL
