@@ -29,3 +29,11 @@
 模型知识库内的 `douyin_collect_task` 保存到期和失败信息，`douyin_collect_term_post` 关联词与帖子，`douyin_collect_post`、`douyin_collect_comment` 保存帖子和去重评论。按词查评论可从词帖关联表按 `aweme_id` 连接评论表。日期列使用 UTC。
 
 `douyin_collect_run` 每个已交付任务一行，存有 UTF-8 BOM 的帖子、评论 CSV 和 JSON 回执。回执中的 `observed_comments` 是这轮看见的条数，`first_seen_comments` 是首次入库条数。历史试跑只留下文本的行可在原试跑表中查询；首次按评论标识回访时建立新的基线。当前观察数据独立保存，业务端可读取，知识提炼需另行触发。
+
+## 服务器原版爬虫的帖子并行
+
+服务器的 MediaCrawler 发布入口为 `/opt/chongxi-douyin-crawler/current`，独立解释器在同级 `linux-venv/bin/python`。保留打包时的原始源码目录供对比。对应修订见 `patches/mediacrawler/server-comment-workers.patch`。
+
+原版批处理仍逐词执行。同一个词下，不同帖子的评论可以并行读取；同一帖子的分页和已有等待间隔保持顺序。`DOUYIN_COMMENT_WORKERS` 允许 1 到 4，默认 2。每页一次写 CSV，多个写入者共用文件锁。分页异常使任务失败，只有确认取到空列表时才输出无评论占位。无人值守的优化版遇到需要人工验证或未就绪的登录会话时停止。提高并发本身不会启动定时器。
+
+在服务器上可以用 `scripts/benchmark_mediacrawler_comments.py` 离线回放。使用爬虫发布版的 Linux Python，传入 `--crawler`、`--fixture` 和 `--workers`。fixture 包含 `contents`、`comments` 两个记录数组，字段与 MediaCrawler 历史导出相同。回放按原始 8 列逐行核对，保留重复行；可加 `--check-errors` 验证异常和真实空页。`--delay-ms` 控制模拟分页延迟，不代表抖音在线延迟。

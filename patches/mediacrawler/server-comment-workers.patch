@@ -1,0 +1,338 @@
+--- a/douyin_batch.py
++++ b/douyin_batch.py
+@@ -571,4 +571,7 @@
+                     keyword_since_clear = 0
+ 
++        except PermissionError:
++            # A session requiring human action must stop the whole batch.
++            raise
+         except Exception as e:
+             kw_elapsed = time.time() - kw_start
+--- a/media_platform/douyin/client.py
++++ b/media_platform/douyin/client.py
+@@ -239,4 +239,15 @@
+         return await self.get(uri, params)
+ 
++    @staticmethod
++    def _check_comment_page(page, cursor):
++        if not isinstance(page, dict) or page.get("status_code", 0) != 0:
++            raise RuntimeError("评论接口未成功返回")
++        if "has_more" not in page or "comments" not in page:
++            raise ValueError("未收到可确认的评论页")
++        if not isinstance(page["comments"], list) and not (page["comments"] is None and not page["has_more"]):
++            raise ValueError("评论列表无效")
++        if page["has_more"] and str(page.get("cursor", cursor)) == str(cursor):
++            raise ValueError("评论分页游标未推进")
++
+     async def get_aweme_all_comments(
+         self,
+@@ -261,4 +272,5 @@
+         while comments_has_more and len(result) < max_count:
+             comments_res = await self.get_aweme_comments(aweme_id, comments_cursor)
++            self._check_comment_page(comments_res, comments_cursor)
+             comments_has_more = comments_res.get("has_more", 0)
+             comments_cursor = comments_res.get("cursor", 0)
+@@ -288,4 +300,5 @@
+                     while sub_comments_has_more and len(result) < max_count:
+                         sub_comments_res = await self.get_sub_comments(aweme_id, comment_id, sub_comments_cursor)
++                        self._check_comment_page(sub_comments_res, sub_comments_cursor)
+                         sub_comments_has_more = sub_comments_res.get("has_more", 0)
+                         sub_comments_cursor = sub_comments_res.get("cursor", 0)
+--- a/media_platform/douyin/core.py
++++ b/media_platform/douyin/core.py
+@@ -27,5 +27,4 @@
+ from .field import PublishTimeType
+ from .help import parse_video_info_from_url, parse_creator_info_from_url
+-from .login import DouYinLogin
+ 
+ 
+@@ -107,21 +106,6 @@
+ 
+             self.dy_client = await self.create_douyin_client(httpx_proxy_format)
+-            if not await self.dy_client.pong(browser_context=self.browser_context):
+-                login_obj = DouYinLogin(
+-                    login_type=config.LOGIN_TYPE,
+-                    login_phone="",  # you phone number
+-                    browser_context=self.browser_context,
+-                    context_page=self.context_page,
+-                    cookie_str=config.COOKIES,
+-                )
+-                await login_obj.begin()
+-                await self.dy_client.update_cookies(browser_context=self.browser_context)
+-                # 🔐 登录完成后等待页面稳定，通知用户确认
+-                utils.logger.info("[DouYinCrawler] ✅ 登录检测通过，等待页面稳定...")
+-                await asyncio.sleep(3)
+-                # 再次验证登录 Cookie 是否持久化
+-                if not await self.dy_client.pong(browser_context=self.browser_context):
+-                    utils.logger.warning("[DouYinCrawler] ⚠️ 登录状态验证失败，但将继续尝试")
+-                utils.logger.info("[DouYinCrawler] ✅ 登录就绪，可以开始采集")
++            if "验证" in await self.context_page.title() or not await self.dy_client.pong(browser_context=self.browser_context):
++                raise PermissionError("服务器采集会话需要人工验证或登录")
+             crawler_type_var.set(config.CRAWLER_TYPE)
+             if config.CRAWLER_TYPE == "search":
+@@ -264,63 +248,22 @@
+             return
+ 
+-        # 记录哪些帖子有评论
+-        awemes_with_comments = set()
+-        
+-        # 创建一个包装函数来跟踪哪些帖子有评论
+-        original_callback = douyin_store.batch_update_dy_aweme_comments
+-        
+-        async def tracked_callback(aweme_id: str, comments: List[Dict]):
+-            # 检查是否有有效的评论数据（不仅检查列表是否为空，还要检查评论内容）
+-            has_valid_comments = False
+-            if comments and len(comments) > 0:
+-                # 检查是否有至少一条有效评论（有text或content字段且不为空）
+-                for comment in comments:
+-                    comment_text = comment.get("text", "") or comment.get("content", "")
+-                    if comment_text and comment_text.strip():
+-                        has_valid_comments = True
+-                        break
+-                    # 即使text为空，如果有cid也算有效（可能是图片评论等）
+-                    if comment.get("cid"):
+-                        has_valid_comments = True
+-                        break
+-            
+-            if has_valid_comments:
+-                awemes_with_comments.add(aweme_id)
+-                utils.logger.info(f"[DouYinCrawler.batch_get_note_comments] 帖子 {aweme_id} 有 {len(comments)} 条评论")
+-            else:
+-                utils.logger.debug(f"[DouYinCrawler.batch_get_note_comments] 帖子 {aweme_id} 的评论列表为空或无效")
+-            
+-            await original_callback(aweme_id, comments)
+-        
+-        # 临时替换回调函数
+-        douyin_store.batch_update_dy_aweme_comments = tracked_callback
+-        
+-        task_list: List[Task] = []
+-        semaphore = asyncio.Semaphore(config.MAX_CONCURRENCY_NUM)
+-        for aweme_id in aweme_list:
+-            task = asyncio.create_task(self.get_comments(aweme_id, semaphore), name=aweme_id)
+-            task_list.append(task)
+-        if len(task_list) > 0:
+-            # 等待所有任务完成，并捕获异常避免程序崩溃
+-            done, pending = await asyncio.wait(task_list, return_when=asyncio.ALL_COMPLETED)
+-            # 取消未完成的任务
+-            for task in pending:
++        workers = int(os.environ.get("DOUYIN_COMMENT_WORKERS", "2"))
++        if not 1 <= workers <= 4:
++            raise ValueError("DOUYIN_COMMENT_WORKERS must be between 1 and 4")
++        # One browser and keyword per process. Only independent posts overlap.
++        posts = iter(dict.fromkeys(aweme_list))
++
++        async def worker():
++            for aweme_id in posts:
++                await self.get_comments(aweme_id)
++
++        tasks = [asyncio.create_task(worker()) for _ in range(min(workers, len(aweme_list)))]
++        try:
++            await asyncio.gather(*tasks)
++        finally:
++            for task in tasks:
+                 task.cancel()
+-            # 检查已完成任务是否有异常（但不抛出，避免影响主流程）
+-            for task in done:
+-                try:
+-                    await task
+-                except Exception:
+-                    pass  # 忽略任务中的异常，因为数据已经保存
+-        
+-        # 恢复原始回调函数
+-        douyin_store.batch_update_dy_aweme_comments = original_callback
+-        
+-        # 为没有评论的帖子保存一行（评论为none）
+-        awemes_without_comments = set(aweme_list) - awemes_with_comments
+-        if awemes_without_comments:
+-            utils.logger.info(f"[DouYinCrawler.batch_get_note_comments] {len(awemes_without_comments)} 个帖子没有评论，保存空评论记录")
+-            await self._save_empty_comments_for_awemes(list(awemes_without_comments))
+-    
++            await asyncio.gather(*tasks, return_exceptions=True)
++
+     async def _save_empty_comments_for_awemes(self, aweme_list: List[str]) -> None:
+         """为没有评论的帖子保存一行空评论记录（评论为none）"""
+@@ -346,33 +289,24 @@
+             await douyin_store.DouyinStoreFactory.create_store().store_comment(comment_item=empty_comment_item)
+ 
+-    async def get_comments(self, aweme_id: str, semaphore: asyncio.Semaphore) -> None:
+-        async with semaphore:
+-            try:
+-                # 每个帖子最多获取1000条评论，如果不足1000条，有多少找多少
+-                crawl_interval = config.CRAWLER_MAX_SLEEP_SEC
+-                utils.logger.info(f"[DouYinCrawler.get_comments] 开始获取帖子 {aweme_id} 的评论，最多 {config.CRAWLER_MAX_COMMENTS_COUNT_SINGLENOTES} 条")
+-                await self.dy_client.get_aweme_all_comments(
+-                    aweme_id=aweme_id,
+-                    crawl_interval=crawl_interval,
+-                    is_fetch_sub_comments=config.ENABLE_GET_SUB_COMMENTS,
+-                    callback=douyin_store.batch_update_dy_aweme_comments,
+-                    max_count=config.CRAWLER_MAX_COMMENTS_COUNT_SINGLENOTES,
+-                )
+-                # Sleep after fetching comments
+-                await asyncio.sleep(crawl_interval)
+-                utils.logger.info(f"[DouYinCrawler.get_comments] Sleeping for {crawl_interval} seconds after fetching comments for aweme {aweme_id}")
+-                utils.logger.info(f"[DouYinCrawler.get_comments] aweme_id: {aweme_id} comments have all been obtained and filtered ...")
+-            except DataFetchError as e:
+-                utils.logger.error(f"[DouYinCrawler.get_comments] aweme_id: {aweme_id} get comments failed, error: {e}")
+-            except (ConnectionError, OSError) as e:
+-                # 网络连接错误，可能是程序关闭时连接中断，不影响已保存的数据
+-                utils.logger.warning(f"[DouYinCrawler.get_comments] aweme_id: {aweme_id} 网络连接中断（可能是程序关闭导致），已保存的数据不受影响")
+-            except Exception as e:
+-                # 捕获其他异常，避免程序崩溃
+-                error_msg = str(e).lower()
+-                if "connection" in error_msg or "connect" in error_msg:
+-                    utils.logger.warning(f"[DouYinCrawler.get_comments] aweme_id: {aweme_id} 网络连接问题，已保存的数据不受影响")
+-                else:
+-                    utils.logger.error(f"[DouYinCrawler.get_comments] aweme_id: {aweme_id} 获取评论时出错: {e}")
++    async def get_comments(self, aweme_id: str) -> None:
++        saved = 0
++
++        async def save_page(post_id, comments):
++            nonlocal saved
++            if post_id != aweme_id:
++                raise ValueError("评论页与请求帖子不匹配")
++            saved += await douyin_store.batch_update_dy_aweme_comments(post_id, comments)
++
++        interval = config.CRAWLER_MAX_SLEEP_SEC
++        received = await self.dy_client.get_aweme_all_comments(
++            aweme_id=aweme_id, crawl_interval=interval,
++            is_fetch_sub_comments=config.ENABLE_GET_SUB_COMMENTS,
++            callback=save_page, max_count=config.CRAWLER_MAX_COMMENTS_COUNT_SINGLENOTES,
++        )
++        if received and not saved:
++            raise ValueError("收到评论但没有可保存的记录")
++        if not received and not saved:
++            await self._save_empty_comments_for_awemes([aweme_id])
++        await asyncio.sleep(interval)
+ 
+     async def get_creators_and_videos(self) -> None:
+--- a/store/douyin/__init__.py
++++ b/store/douyin/__init__.py
+@@ -129,32 +129,22 @@
+     :param comments: 评论列表
+     """
+-    if not comments:
+-        utils.logger.debug(f"[store.douyin.batch_update_dy_aweme_comments] aweme_id: {aweme_id}, comments为空，跳过保存")
+-        return
+-    
+-    utils.logger.info(f"[store.douyin.batch_update_dy_aweme_comments] aweme_id: {aweme_id}, 开始保存 {len(comments)} 条评论")
+-    saved_count = 0
+-    for comment_item in comments:
+-        try:
+-            # 检查评论数据是否有效
+-            comment_text = comment_item.get("text", "") or comment_item.get("content", "")
+-            comment_id = comment_item.get("cid", "")
+-            if not comment_id:
+-                utils.logger.warning(f"[store.douyin.batch_update_dy_aweme_comments] aweme_id: {aweme_id}, 评论数据缺少cid，跳过: {comment_item}")
+-                continue
+-            
+-            await update_dy_aweme_comment(aweme_id, comment_item)
+-            saved_count += 1
+-        except Exception as e:
+-            utils.logger.error(f"[store.douyin.batch_update_dy_aweme_comments] aweme_id: {aweme_id}, 保存评论时出错: {e}, comment_item: {comment_item}")
+-    
+-    utils.logger.info(f"[store.douyin.batch_update_dy_aweme_comments] aweme_id: {aweme_id}, 成功保存 {saved_count}/{len(comments)} 条评论")
++    rows = []
++    for comment in comments:
++        if str(comment.get("aweme_id", "")) != str(aweme_id):
++            raise ValueError("评论不属于本帖")
++        if comment.get("cid"):
++            rows.append(_comment_record(aweme_id, comment))
++    if rows:
++        await DouyinStoreFactory.create_store().store_comment_page(rows)
++    return len(rows)
+ 
+ 
+ async def update_dy_aweme_comment(aweme_id: str, comment_item: Dict):
+-    comment_aweme_id = comment_item.get("aweme_id")
+-    if aweme_id != comment_aweme_id:
+-        utils.logger.error(f"[store.douyin.update_dy_aweme_comment] comment_aweme_id: {comment_aweme_id} != aweme_id: {aweme_id}")
+-        return
++    if str(aweme_id) != str(comment_item.get("aweme_id", "")):
++        raise ValueError("评论不属于本帖")
++    await DouyinStoreFactory.create_store().store_comment(_comment_record(aweme_id, comment_item))
++
++
++def _comment_record(aweme_id, comment_item):
+     user_info = comment_item.get("user", {})
+     comment_id = comment_item.get("cid")
+@@ -191,6 +181,4 @@
+             "评论IP地址": comment_item.get("ip_label", ""),
+         }
+-        # 用于日志输出的评论内容
+-        log_comment_content = comment_text
+     else:
+         # 获取评论内容，确保不为空
+@@ -222,11 +210,6 @@
+             "source_keyword": aweme_info.get("source_keyword", ""),
+         }
+-        # 用于日志输出的评论内容
+-        log_comment_content = comment_text
+     
+-    # 修复日志输出：根据保存格式使用正确的字段名
+-    utils.logger.info(f"[store.douyin.update_dy_aweme_comment] douyin aweme comment: {comment_id}, aweme_id: {aweme_id}, content: {log_comment_content[:50] if log_comment_content else '(empty)'}")
+-
+-    await DouyinStoreFactory.create_store().store_comment(comment_item=save_comment_item)
++    return save_comment_item
+ 
+ 
+--- a/store/douyin/_store_impl.py
++++ b/store/douyin/_store_impl.py
+@@ -31,4 +31,7 @@
+         )
+ 
++    async def store_comment_page(self, rows):
++        await self.file_writer.write_many_to_csv(rows, "comments")
++
+     async def store_creator(self, creator: Dict):
+         await self.file_writer.write_to_csv(
+--- a/tools/async_file_writer.py
++++ b/tools/async_file_writer.py
+@@ -3,4 +3,5 @@
+ import asyncio
+ import csv
++import fcntl
+ import json
+ import os
+@@ -56,12 +57,34 @@
+ 
+     async def write_to_csv(self, item: Dict, item_type: str):
+-        file_path = self._get_file_path('csv', item_type)
+-        async with self.lock:
+-            file_exists = os.path.exists(file_path)
+-            async with aiofiles.open(file_path, 'a', newline='', encoding='utf-8-sig') as f:
+-                writer = csv.DictWriter(f, fieldnames=item.keys())
+-                if not file_exists or await f.tell() == 0:
+-                    await writer.writeheader()
+-                await writer.writerow(item)
++        await self.write_many_to_csv([item], item_type)
++
++    async def write_many_to_csv(self, rows, item_type):
++        if rows:
++            path = self._get_file_path("csv", item_type)
++            write = asyncio.create_task(asyncio.to_thread(self._append_page, path, rows))
++            try:
++                await asyncio.shield(write)
++            except asyncio.CancelledError:
++                # Draining the in-flight write prevents a late append after this job exits.
++                await write
++                raise
++
++    @staticmethod
++    def _append_page(path, rows):
++        # Stores are created per write. Lock the file shared by every instance.
++        with open(path, "a", encoding="utf-8", newline="") as f:
++            fcntl.flock(f, fcntl.LOCK_EX)
++            start = f.seek(0, os.SEEK_END)
++            try:
++                writer = csv.DictWriter(f, fieldnames=rows[0].keys())
++                if start == 0:
++                    f.write("\ufeff")
++                    writer.writeheader()
++                writer.writerows(rows)
++                f.flush()
++            except BaseException:
++                f.seek(start)
++                f.truncate()
++                raise
+ 
+     async def write_single_item_to_json(self, item: Dict, item_type: str):
