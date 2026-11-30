@@ -144,9 +144,15 @@ def batch(args):
     rpc(args.host, action="sync", weekly_terms=args.weekly_term)
     cursor = args.dir / "cursor.json"
     offset = json.loads(cursor.read_text()) if cursor.exists() else 0
+    previous_path = args.dir / "last-batch.json"
+    previous = json.loads(previous_path.read_text()) if previous_path.exists() else {}
+    clean_needed = previous.get(
+        "serial_batches_remaining", 3 if previous.get("failed") else 0
+    )
+    workers = 1 if clean_needed else args.workers
     started = time.monotonic()
     results = []
-    with ThreadPoolExecutor(max_workers=args.workers) as pool:
+    with ThreadPoolExecutor(max_workers=workers) as pool:
         pending = {}
         submitted = 0
 
@@ -164,7 +170,11 @@ def batch(args):
             pending[future] = slot
             submitted += 1
 
-        for slot in range(min(args.workers, args.jobs)):
+        slots = sorted(
+            range(args.workers),
+            key=lambda slot: not (args.dir / f"slot-{slot}" / "pending.json").exists(),
+        )
+        for slot in slots[: min(workers, args.jobs)]:
             submit(slot)
         while pending:
             completed, _ = wait(pending, return_when=FIRST_COMPLETED)
@@ -183,19 +193,24 @@ def batch(args):
                 print(json.dumps(result, ensure_ascii=False), flush=True)
                 if (
                     submitted < args.jobs
+                    and not any("failed" in item for item in results)
                     and not any(args.dir.glob("slot-*/needs-user"))
                     and (args.term or not result.get("idle"))
                 ):
                     submit(slot)
         save(cursor, offset + submitted)
     summary = {
-        "workers": args.workers,
+        "workers": workers,
+        "configured_workers": args.workers,
         "elapsed_s": round(time.monotonic() - started, 2),
         "completed": sum("task" in r for r in results),
         "failed": sum("failed" in r for r in results),
         "posts": sum(r.get("posts", 0) for r in results),
         "comments": sum(r.get("observed_comments", 0) for r in results),
     }
+    summary["serial_batches_remaining"] = (
+        3 if summary["failed"] else max(0, clean_needed - int(summary["completed"] > 0))
+    )
     print(json.dumps(summary), flush=True)
     save(args.dir / "last-batch.json", summary)
     return bool(summary["failed"])

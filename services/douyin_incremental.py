@@ -124,7 +124,7 @@ def claim(conn, data):
             c.execute(
                 f"""SELECT id FROM {TASK} WHERE due_at<=UTC_TIMESTAMP()
                 AND (lease_until IS NULL OR lease_until<UTC_TIMESTAMP()) AND (%s IS NULL OR term=%s)
-                ORDER BY ({predicate}) DESC, priority DESC, due_at,id LIMIT 1""",
+                ORDER BY ({predicate}) DESC, priority DESC,(failures>0) DESC,due_at,id LIMIT 1""",
                 (term, term),
             )
             selected = c.fetchone()
