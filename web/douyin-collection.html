@@ -1,0 +1,30 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>抖音检索词采集 · 宠析</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#1a3333;background:#f6f8f7;font:16px/1.6 system-ui,sans-serif}main{max-width:940px;margin:auto;padding:32px 20px}a{color:#13645e}header{margin:24px 0}h1{margin:0}h2{font-size:19px;margin:0}section{background:#fff;border:1px solid #d8e3e1;border-radius:12px;margin:14px 0;padding:20px}.line,.buttons{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.line{justify-content:space-between}button,.action{border:1px solid #326963;border-radius:7px;background:#fff;color:#165d55;padding:7px 13px;font:inherit;cursor:pointer}.primary{background:#14675d;color:white}button:disabled{opacity:.45;cursor:default}input{width:70px;padding:6px;font:inherit}p{margin:9px 0}small{color:#526768}table{width:100%;border-collapse:collapse}th,td{padding:7px 2px;text-align:left;border-bottom:1px solid #e7edeb}#message{color:#884611}[hidden]{display:none!important}progress{width:100%;accent-color:#14675d}
+</style></head><body><main>
+<a href="/pipeline-review.html">返回数据生产线</a><header><h1>抖音检索词采集</h1></header>
+<section><div class="line"><div><h2>抖音账号</h2><span id="account">正在连接服务器…</span></div><button id="login" disabled>登录抖音</button></div><p id="loginHelp" hidden>在远程窗口内使用抖音 App 扫码并确认。完成后返回此页查看账号状态。 <a id="desktop">打开官方登录窗口</a></p></section>
+<section><div class="line"><div><h2>开始新批次</h2><small id="pending"></small></div><div class="buttons"><label>本批词数 <input id="count" type="number" value="3" min="1"></label><button class="primary" id="start" disabled>开始采集</button></div></div><p><small>问题类、措施类优先。每词最多 10 个不同帖子，每帖最多 200 条可读评论。</small></p></section>
+<p id="message" role="alert"></p><section id="batch" hidden><div class="line"><h2 id="state"></h2><div class="buttons"><button id="pause" hidden>暂停</button><button id="resume" hidden>继续本批</button><a id="export" hidden>下载 CSV</a></div></div><small id="number"></small><progress id="bar"></progress><p id="stats"></p><p id="reason"></p><table><thead><tr><th>检索词</th><th>已发现帖子</th><th>已保存进度</th><th>已入库帖子</th><th>新增评论</th></tr></thead><tbody id="terms"></tbody></table></section></main>
+<script>
+const el=id=>document.getElementById(id);
+let data, busy=false, key=null, timer;
+const states={running:'采集中',paused:'已暂停',pausing:'正在暂停',complete:'已完成'};
+const accounts={ready:'已登录',verification:'需要本人验证',login:'等待扫码登录',offline:'服务器采集服务离线'};
+async function api(path,body){const opt=body?{method:'POST',headers:{'Content-Type':'application/json','X-Workbench-Action':'douyin'},body:JSON.stringify(body)}:{};const r=await fetch('/douyin-collection/'+path,opt);const j=await r.json();if(!r.ok)throw Error(j.error||'请求失败');return j;}
+function draw(){
+ const b=data.batch;el('account').textContent=accounts[data.account]||'等待账号状态';el('login').disabled=busy||data.account==='offline';el('pending').textContent='待首采 '+data.pending+' 个词';el('count').max=data.limit;
+ el('start').disabled=busy||data.account!=='ready'||(b&&b.state!=='complete')||!data.pending;el('batch').hidden=!b;
+ if(!b)return;el('number').textContent='批次 '+b.id;el('state').textContent=states[b.state];el('reason').textContent=b.message;
+ const done=b.items.filter(r=>r.done).length;el('bar').max=b.items.length;el('bar').value=done;
+ el('stats').textContent='已完成 '+done+' / '+b.items.length+' 个词 · 已搜索 '+b.items.filter(r=>r.discovered!==null).length+' 个词';
+ el('pause').hidden=b.state!=='running';el('resume').hidden=b.state!=='paused';el('resume').disabled=data.account!=='ready'||busy;
+ el('export').hidden=!b.items.some(r=>r.posts);el('export').href='/douyin-collection/batch/'+b.id+'/csv';
+ el('terms').replaceChildren(...b.items.map(r=>{const tr=document.createElement('tr');for(const v of [r.term,r.discovered??'待搜索',r.saved,r.posts,r.comments]){const td=document.createElement('td');td.textContent=v;tr.append(td);}return tr;}));}
+async function refresh(){clearTimeout(timer);try{data=await api('status');draw();}catch(e){el('message').textContent=e.message;el('start').disabled=true;}finally{timer=setTimeout(refresh,3000);}}
+async function act(fn){if(busy)return;busy=true;if(data)draw();el('message').textContent='';try{await fn();}catch(e){el('message').textContent=e.message;}finally{busy=false;await refresh();}}
+el('login').onclick=()=>act(async()=>{const j=await api('login',{});el('desktop').href=j.desktop;el('loginHelp').hidden=false;el('desktop').focus();});
+el('start').onclick=()=>act(async()=>{const count=Number(el('count').value);if(!Number.isInteger(count)||count<1||count>data.limit)throw Error('本批词数需为 1 到 '+data.limit+' 之间的整数');key=key||Array.from(crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,'0')).join('');await api('batch',{request_id:key,count});key=null;});
+for(const name of ['pause','resume'])el(name).onclick=()=>act(()=>api('batch/'+data.batch.id+'/'+name,{}));
+refresh();
+</script></body></html>

@@ -1902,6 +1902,8 @@ def create_app() -> Flask:
     flask_app.register_blueprint(catfood_standardization_api)
     flask_app.register_blueprint(exception_api)
     flask_app.register_blueprint(orchestrator_api)
+    from api.douyin_workbench_api import bp as douyin_workbench_api
+    flask_app.register_blueprint(douyin_workbench_api)
     flask_app.register_blueprint(pipeline_api)
     flask_app.register_blueprint(product_catalog_api)
     flask_app.register_blueprint(product_function_api)

@@ -192,7 +192,7 @@ def validated(job, capture):
         ids.add(aid)
         if job["kind"] == "post" and aid != job["target"]:
             raise ValueError("回访帖子错配")
-        if len(p["comments"]) > 100 or (
+        if len(p["comments"]) > 200 or (
             not p["comments"] and not p.get("empty_confirmed")
         ):
             raise ValueError("评论窗口未确认")
