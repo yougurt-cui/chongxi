@@ -7,7 +7,15 @@ from services import miniprogram_moment_service as service
 class MiniProgramMomentServiceTest(unittest.TestCase):
     def test_categories_are_fixed(self):
         result = service.list_moment_categories()
-        self.assertEqual([item["code"] for item in result["items"]], ["ADOPT", "SLEEP", "FUNNY", "CHIN", "VOMIT", "STOOL"])
+        self.assertEqual([item["code"] for item in result["items"]], ["ADOPT", "ACTIVITY", "SLEEP", "FUNNY", "CHIN", "VOMIT", "STOOL"])
+
+    def test_adoption_and_activity_posts_are_accepted(self):
+        for category, name in (("ADOPT", "领养信息"), ("ACTIVITY", "活动")):
+            with self.subTest(category=category):
+                result = service._normalize_payload({"user_id": "u1", "category_code": category,
+                                                     "content": "分享", "images": ["https://example.com/cat.jpg"]})
+                self.assertEqual(result["category_code"], category)
+                self.assertEqual(result["category_name"], name)
 
     def test_normalize_publish_page_payload(self):
         result = service._normalize_payload({
