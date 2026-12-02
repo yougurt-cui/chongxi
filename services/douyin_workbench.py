@@ -10,7 +10,8 @@ from services.model_knowledge_import_service import connect
 CONTROL = "douyin_workbench_control"
 BATCH = "douyin_workbench_batch"
 ITEM = "douyin_workbench_item"
-CACHE = "douyin_workbench_post"
+CACHE = "douyin_workbench_native_post"
+SOURCE = "douyin_workbench_native_search"
 
 @contextmanager
 def transaction():
@@ -35,6 +36,8 @@ def install():
             batch_id CHAR(32) NOT NULL, task_id BIGINT UNSIGNED NOT NULL, term VARCHAR(255) NOT NULL,
             run_id CHAR(32) NOT NULL UNIQUE, candidates JSON, done BOOLEAN NOT NULL DEFAULT 0,
             PRIMARY KEY(batch_id,task_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4""")
+        c.execute(f"""CREATE TABLE IF NOT EXISTS {SOURCE} (
+            run_id CHAR(32) PRIMARY KEY, contents MEDIUMBLOB NOT NULL) ENGINE=InnoDB""")
         c.execute(f"""CREATE TABLE IF NOT EXISTS {CACHE} (
             batch_id CHAR(32) NOT NULL, aweme_id VARCHAR(64) NOT NULL, post JSON NOT NULL,
             PRIMARY KEY(batch_id,aweme_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4""")

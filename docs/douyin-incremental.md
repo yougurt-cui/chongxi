@@ -44,6 +44,6 @@
 
 工作台服务和采集进程须连接同一模型知识库，配置 `DY_OPERATOR` 为获准操作该专用抖音会话的工作台用户名，`DY_BATCH_LIMIT` 为单批词数上限。工作台的 `DY_OPERATOR_DESKTOP` 指向操作员独占的已认证 HTTPS 远程桌面，或已通过 SSH 转发到操作员电脑回环地址的 VNC 会话。每位操作员的远程桌面访问权限须独立配置。测试账号和测试端口仅供联调。
 
-服务器浏览器进程与数据库进程分开运行。隔离 Linux 桌面启动脚本为 `scripts/douyin_workbench/desktop.sh`，需 Xvnc、xauth、vncpasswd、Node 和已批准使用的图形浏览器。服务管理器提供私有的 `RUNTIME_DIRECTORY`，通过 `DY_PLAYWRIGHT` 指定 Playwright 包位置。正式复用浏览器登录时，将 `DY_PROFILE` 指向服务账号独占的持久化目录。私有桌面套接字为 `view.sock`，窗口密码仅对该系统账号或部署管理员可读。另一个服务器进程在项目根目录运行 `python -m scripts.douyin_workbench_worker`，通过 `DY_BROWSER_SOCKET` 连接同目录的 `worker.sock`。该套接字仅开放账号状态、登录窗口、检索词搜索和单帖读取操作。应通过限定系统账号或 ACL 配置本机访问权限。
+服务器浏览器进程与数据库进程分开运行。隔离 Linux 桌面启动脚本为 `scripts/douyin_workbench/desktop.sh`，需 Xvnc、xauth、vncpasswd、原版 MediaCrawler 的 Linux Python 环境和已批准使用的图形浏览器。服务管理器提供私有的 `RUNTIME_DIRECTORY`，通过 `DY_NATIVE_ROOT` 与 `DY_NATIVE_PYTHON` 指定可只读访问的爬虫发布目录和解释器。正式复用浏览器登录时，将 `DY_PROFILE` 指向服务账号独占的持久化目录。私有桌面套接字为 `view.sock`，窗口密码仅对该系统账号或部署管理员可读。另一个服务器进程在项目根目录运行 `python -m scripts.douyin_workbench_worker`，通过 `DY_BROWSER_SOCKET` 连接同目录的 `worker.sock`。该套接字仅开放账号状态、登录窗口、检索词搜索和单帖读取操作。应通过限定系统账号或 ACL 配置本机访问权限。
 
-批次包含首采任务，每词最多取已加载结果中的 10 帖，每帖最多取 200 条可验证的一级评论。候选帖子和已保存帖子分别落库，同批不同词命中同帖复用结果。搜索页或评论页无法确认时批次暂停。恢复后从最后成功保存的进度继续。入库和 CSV 使用原有采集回执；下载包按任务 ID 保存各词的两份 CSV。服务端需要登录或验证时，操作员打开同一官方窗口完成，再点“继续本批”。
+批次包含首采任务，每词由原工程的 `DouYinCrawler.search` 检索最多 10 帖；工作台在搜索结果处保存断点，再逐帖调用原工程的 `get_comments`，主评论和回复合计最多 200 条。登录窗口继续由操作员本人使用，未配置原工程时服务启动失败。候选帖子和已保存帖子分别落库，同批不同词命中同帖复用结果。搜索页或评论页无法确认时批次暂停。恢复后从最后成功保存的进度继续。帖子 CSV 保留原爬虫字段，评论 CSV 按原八列归档；同帖命中多个词时分别关联对应检索词。线上增量去重使用原始评论 ID，历史八列导出不含此 ID。下载包按任务 ID 保存各词的两份 CSV。服务端需要登录或验证时，操作员打开同一官方窗口完成，再点“继续本批”。

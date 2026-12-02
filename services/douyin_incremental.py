@@ -205,12 +205,17 @@ def validated(job, capture):
     return posts
 
 
-def finish(conn, data):
+def finish(conn, data, *, native_files=None):
     rid = data["run_id"]
     capture = data["capture"]
     digest = hashlib.sha256(
         json.dumps(capture, sort_keys=True, ensure_ascii=False).encode()
     ).hexdigest()
+    if native_files is not None:
+        checksum = hashlib.sha256(digest.encode())
+        for raw in native_files:
+            checksum.update(hashlib.sha256(raw).digest())
+        digest = checksum.hexdigest()
     with conn.cursor() as c:
         c.execute(f"SELECT * FROM {TASK} WHERE run_id=%s FOR UPDATE", (rid,))
         job = c.fetchone()
@@ -323,8 +328,8 @@ def finish(conn, data):
                 job["id"],
                 now,
                 digest,
-                to_csv(["aweme_id", "title", "desc", "source_keyword"], contents),
-                to_csv(
+                native_files[0] if native_files else to_csv(["aweme_id", "title", "desc", "source_keyword"], contents),
+                native_files[1] if native_files else to_csv(
                     [
                         "aweme_id",
                         "comment_id",

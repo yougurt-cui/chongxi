@@ -4,7 +4,7 @@
 </style></head><body><main>
 <a href="/pipeline-review.html">返回数据生产线</a><header><h1>抖音检索词采集</h1></header>
 <section><div class="line"><div><h2>抖音账号</h2><span id="account">正在连接服务器…</span></div><button id="login" disabled>登录抖音</button></div><p id="loginHelp" hidden>在远程窗口内使用抖音 App 扫码并确认。完成后返回此页查看账号状态。 <a id="desktop">打开官方登录窗口</a></p></section>
-<section><div class="line"><div><h2>开始新批次</h2><small id="pending"></small></div><div class="buttons"><label>本批词数 <input id="count" type="number" value="3" min="1"></label><button class="primary" id="start" disabled>开始采集</button></div></div><p><small>问题类、措施类优先。每词最多 10 个不同帖子，每帖最多 200 条可读评论。</small></p></section>
+<section><div class="line"><div><h2>开始新批次</h2><small id="pending"></small></div><div class="buttons"><label>本批词数 <input id="count" type="number" value="3" min="1"></label><button class="primary" id="start" disabled>开始采集</button></div></div><p><small>问题类、措施类优先。每词最多 10 个不同帖子，每帖最多 200 条评论（含回复）。</small></p></section>
 <p id="message" role="alert"></p><section id="batch" hidden><div class="line"><h2 id="state"></h2><div class="buttons"><button id="pause" hidden>暂停</button><button id="resume" hidden>继续本批</button><a id="export" hidden>下载 CSV</a></div></div><small id="number"></small><progress id="bar"></progress><p id="stats"></p><p id="reason"></p><table><thead><tr><th>检索词</th><th>已发现帖子</th><th>已保存进度</th><th>已入库帖子</th><th>新增评论</th></tr></thead><tbody id="terms"></tbody></table></section></main>
 <script>
 const el=id=>document.getElementById(id);

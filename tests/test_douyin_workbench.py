@@ -84,15 +84,17 @@ def test_mysql_batch_checkpoint_resume_and_duplicate_start(client,monkeypatch):
     def fixture(action, **args):
         if action == "search":
             observed.append(("search",args["term"]))
-            return ["11","12"]
-        aid = args["id"]
+            return "aweme_id,title,desc,source_keyword\n"+ "".join(f"{aid},测试帖,内容,{args['term']}\n" for aid in ("11","12"))
+        aid = args["source"]["aweme_id"]
         with lock:
             observed.append(("post",aid))
             if aid == "12" and fail_once:
                 fail_once.pop()
                 raise ValueError("test interruption")
-        return {"id":aid,"title":"测试帖","published":"","comments":[{"id":"100","text":"样本"}]}
+        return {"id":aid,"title":"测试帖","published":"","comments":[{"id":"100","text":"样本"}],
+                "native_comments":f"aweme_id,评论,检索词\n{aid},样本,{args['source']['source_keyword']}\n"}
     monkeypatch.setattr(worker,"browser",fixture)
+    worker.process(bid)
     with pytest.raises(ValueError,match="interruption"):
         worker.process(bid)
     worker.pause(bid,"测试暂停")

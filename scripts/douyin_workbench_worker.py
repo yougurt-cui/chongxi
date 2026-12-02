@@ -1,10 +1,12 @@
 """Server-only worker. Run from the project root with python -m scripts.douyin_workbench_worker."""
+import csv
+import io
 import json
 import logging
 import os
 import socket
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 
 from services import douyin_workbench as ops
 from services import douyin_incremental as inc
@@ -13,11 +15,11 @@ from services.model_knowledge_import_service import connect
 
 def browser(action, **args):
     with socket.socket(socket.AF_UNIX) as conn:
-        conn.settimeout(150)
+        conn.settimeout(620 if action in ("search","post") else 15)
         conn.connect(os.environ["DY_BROWSER_SOCKET"])
         conn.sendall((json.dumps(dict(action=action, **args)) + "\n").encode())
         with conn.makefile("rb") as reader:
-            line = reader.readline(4*1024*1024)
+            line = reader.readline(16*1024*1024)
         result = json.loads(line)
         if "error" in result:
             raise ValueError(result["error"])
@@ -49,43 +51,80 @@ def next_item(bid):
         return row
 
 
+def native_call(row, action, **args):
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(browser, action, **args)
+        while True:
+            try:
+                return future.result(timeout=20)
+            except FutureTimeout:
+                if future.done():
+                    return future.result()
+                with ops.transaction() as c:
+                    c.execute(f"UPDATE {inc.TASK} SET lease_until=UTC_TIMESTAMP()+INTERVAL 15 MINUTE WHERE id=%s AND run_id=%s",
+                              (row["task_id"], row["run_id"]))
+                    if not c.rowcount:
+                        raise ValueError("任务租约已变更")
+                    c.execute(f"UPDATE {ops.CONTROL} SET heartbeat=UTC_TIMESTAMP() WHERE id=1")
+
+
+def combine_comments(term, posts):
+    output = io.StringIO(newline="")
+    writer = None
+    for post in posts:
+        rows = csv.DictReader(io.StringIO(post["native_comments"], newline=""), strict=True)
+        if not rows.fieldnames or not {"aweme_id","检索词","评论"}.issubset(rows.fieldnames):
+            raise ValueError("原爬虫评论 CSV 表头不完整")
+        if writer is None:
+            writer = csv.DictWriter(output,fieldnames=rows.fieldnames)
+            writer.writeheader()
+        if writer.fieldnames != rows.fieldnames:
+            raise ValueError("原爬虫评论 CSV 字段发生变化")
+        for record in rows:
+            if record["aweme_id"] != post["id"]:
+                raise ValueError("评论与帖子不匹配")
+            record["检索词"] = term  # the post can also be linked to another term
+            writer.writerow(record)
+    return output.getvalue().encode("utf-8-sig")
+
+
 def process(bid):
     row = next_item(bid)
     if not row:
         return
     rid = row["run_id"]
-    ids = json.loads(row["candidates"]) if row["candidates"] is not None else None
-    if ids is None:
-        ids = browser("search", term=row["term"])
-        if not ids:
-            raise ValueError("未确认搜索结果，请核对后继续")
+    with ops.transaction() as c:
+        c.execute(f"SELECT contents FROM {ops.SOURCE} WHERE run_id=%s",rid)
+        checkpoint = c.fetchone()
+    if checkpoint:
+        contents = checkpoint["contents"].decode("utf-8-sig")
+    else:
+        contents = native_call(row, "search", term=row["term"])
+    sources = list(csv.DictReader(io.StringIO(contents)))
+    ids = [r["aweme_id"] for r in sources]
+    if not ids or len(set(ids)) != len(ids) or len(ids)>10 or any(r["source_keyword"] != row["term"] for r in sources):
+        raise ValueError("原爬虫的帖子文件与本次检索不一致")
+    if not checkpoint:
         with ops.transaction() as c:
+            c.execute(f"INSERT INTO {ops.SOURCE} VALUES (%s,%s)",(rid,contents.encode("utf-8-sig")))
             c.execute(f"UPDATE {ops.ITEM} SET candidates=%s WHERE run_id=%s",(json.dumps(ids),rid))
     with ops.transaction() as c:
         c.execute(f"SELECT aweme_id,post FROM {ops.CACHE} WHERE batch_id=%s AND aweme_id IN (" +
                   ",".join(["%s"]*len(ids))+")",(bid,*ids))
         posts = {r["aweme_id"]:json.loads(r["post"]) for r in c.fetchall()}
-    missing = [aid for aid in ids if aid not in posts]
-    if missing:
-        # Each call checkpoints at most two posts; the outer loop rechecks pause and login.
-        failure = None
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            tasks = {pool.submit(browser,"post",id=aid):aid for aid in missing[:2]}
-            for future in as_completed(tasks):
-                aid = tasks[future]
-                try:
-                    post = future.result()
-                    inc.validated({"kind":"post","target":aid},{"kind":"post","target":aid,"posts":[post]})
-                    with ops.transaction() as c:
-                        c.execute(f"INSERT IGNORE INTO {ops.CACHE} VALUES(%s,%s,%s)",(bid,aid,json.dumps(post,ensure_ascii=False)))
-                except Exception as error:
-                    failure = error
-        if failure:
-            raise failure
-        return
+    for source in sources:
+        aid = source["aweme_id"]
+        if aid not in posts:
+            post = native_call(row, "post", source=source)
+            inc.validated({"kind":"post","target":aid},{"kind":"post","target":aid,"posts":[post]})
+            with ops.transaction() as c:
+                c.execute(f"INSERT INTO {ops.CACHE} VALUES(%s,%s,%s)",(bid,aid,json.dumps(post,ensure_ascii=False)))
+            return
+    raw_comments = combine_comments(row["term"], [posts[aid] for aid in ids])
     capture = {"kind":"term","target":row["term"],"posts":[posts[aid] for aid in ids],"candidates":ids}
     with connect() as db:
-        receipt = inc.finish(db, {"run_id":rid,"capture":capture})
+        receipt = inc.finish(db, {"run_id":rid,"capture":capture},
+                             native_files=(contents.encode("utf-8-sig"),raw_comments))
     if receipt.get("stale"):
         raise ValueError("采集租约已变化，请核对批次")
     with ops.transaction() as c:

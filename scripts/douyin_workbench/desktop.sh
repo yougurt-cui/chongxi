@@ -13,4 +13,4 @@ display_pid=$!
 trap 'kill "$display_pid" 2>/dev/null || true' EXIT
 for n in {1..60}; do [[ -S view.sock ]] && break; kill -0 "$display_pid"; sleep .1; done
 [[ -S view.sock ]]
-exec /usr/bin/node "$(dirname "$(realpath "$0")")/browser.cjs"
+exec "${DY_NATIVE_PYTHON:-/opt/chongxi-douyin-crawler/linux-venv/bin/python}" "$(dirname "$(realpath "$0")")/native_service.py"
