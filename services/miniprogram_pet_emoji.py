@@ -19,12 +19,17 @@ MARKER = '【宠物表情九宫格】'
 def build_prompt():
     rng = secrets.SystemRandom()
     selected = rng.sample(list(LIBRARY), 9)
-    actions = '\n'.join(f'{i + 1}. {rng.choice(LIBRARY[name]["actions"])}' for i, name in enumerate(selected))
+    actions = '\n'.join(
+        f'{i + 1}. 情绪：{name}；'
+        f'表情和构图：{LIBRARY[name]["visual_direction"]}'
+        for i, name in enumerate(selected)
+    )
     return MARKER + PROMPT.replace('{{creative_items}}', actions)
 
 
 def _font(size):
-    candidates = [os.getenv('PET_EMOJI_FONT_PATH'), '/usr/share/fonts/wqy-microhei/wqy-microhei.ttc',
+    candidates = [os.getenv('PET_EMOJI_FONT_PATH'), str(ROOT / 'assets/fonts/ZCOOLKuaiLe-Regular.ttf'),
+                  '/usr/share/fonts/wqy-microhei/wqy-microhei.ttc',
                   '/usr/share/fonts/google-droid/DroidSansFallback.ttf', '/System/Library/Fonts/PingFang.ttc']
     for path in candidates:
         if path and os.path.isfile(path):
@@ -92,13 +97,14 @@ def _frame(tile, caption, motion='none', phase=0):
     dy = -round(10 * abs(math.sin(phase))) if motion == 'bounce' else 0
     canvas.paste(image, ((320 - side) // 2 + dx, (320 - side) // 2 + dy))
     draw = ImageDraw.Draw(canvas)
-    if motion in ('bounce', 'shake'):
-        draw.line([(12, 32), (29, 42)], fill='#f58b65', width=4)
-        draw.line([(16, 54), (32, 57)], fill='#f58b65', width=4)
-        draw.line([(308, 32), (291, 42)], fill='#f58b65', width=4)
-        draw.line([(304, 54), (288, 57)], fill='#f58b65', width=4)
-    # Draw each glyph with a small alternating tilt and bounce to give even a
-    # plain fallback font a playful rhythm while preserving the original text.
+    if caption in LIBRARY['愤怒']['captions']:
+        draw.line([(15, 34), (27, 43), (17, 49), (31, 57)], fill='#e76558', width=4)
+    elif caption in LIBRARY['开心']['captions'] or caption in LIBRARY['得意']['captions']:
+        draw.line([(12, 32), (29, 42)], fill='#f5a64b', width=4)
+        draw.line([(16, 54), (32, 57)], fill='#f5a64b', width=4)
+        draw.line([(308, 32), (291, 42)], fill='#f5a64b', width=4)
+        draw.line([(304, 54), (288, 57)], fill='#f5a64b', width=4)
+    # Small alternating tilts keep captions lively without changing their text.
     size = 46
     font = _font(size)
     while sum(draw.textlength(ch, font=font) for ch in caption) > 270 and size > 16:
@@ -110,9 +116,9 @@ def _frame(tile, caption, motion='none', phase=0):
         layer = Image.new('RGBA', (size * 3, size * 3), (0, 0, 0, 0))
         pen = ImageDraw.Draw(layer)
         center = (size * 3 // 2, size * 3 // 2)
-        pen.text(center, ch, font=font, anchor='mm', fill='black', stroke_width=5, stroke_fill='white')
+        pen.text(center, ch, font=font, anchor='mm', fill='black', stroke_width=3, stroke_fill='white')
         pen.text(center, ch, font=font, anchor='mm', fill='black', stroke_width=1, stroke_fill='black')
-        layer = layer.rotate((-4, 3, -2, 4)[index % 4], Image.Resampling.BICUBIC)
+        layer = layer.rotate((-2, 1, -1, 2)[index % 4], Image.Resampling.BICUBIC)
         cx = x + width // 2
         cy = 282 + (-2, 1, -1, 2)[index % 4]
         canvas.paste(layer, (cx - layer.width // 2, cy - layer.height // 2), layer)

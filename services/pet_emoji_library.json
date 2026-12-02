@@ -18,7 +18,8 @@
     "motions": [
       "shake",
       "zoom"
-    ]
+    ],
+    "visual_direction": "脸部近景，半眯眼向侧上方翻白眼，脸颊挤压、嘴角明显下撇，头低低压在桌面。"
   },
   "委屈": {
     "actions": [
@@ -39,7 +40,8 @@
     "motions": [
       "zoom",
       "bounce"
-    ]
+    ],
+    "visual_direction": "脸部特写，眼睛夸张放大并水汪汪，眉眼下垂，身体缩成一团，两只小爪挤在脸颊旁。"
   },
   "回应": {
     "actions": [
@@ -61,7 +63,8 @@
     "motions": [
       "bounce",
       "zoom"
-    ]
+    ],
+    "visual_direction": "上半身近景，神情机灵坚定，一只爪子举到额前夸张敬礼或向镜头挥动，身体前倾。"
   },
   "亲昵": {
     "actions": [
@@ -82,7 +85,8 @@
     "motions": [
       "bounce",
       "zoom"
-    ]
+    ],
+    "visual_direction": "脸部近景，圆圆大眼看镜头，脸颊微挤，脑袋前倾，双爪张开向镜头求抱抱。"
   },
   "愤怒": {
     "actions": [
@@ -103,7 +107,8 @@
     "motions": [
       "shake",
       "zoom"
-    ]
+    ],
+    "visual_direction": "面部特写，眉眼向内压、脸颊鼓起、张嘴怒吼，一只前爪朝镜头拍来并因透视明显放大。"
   },
   "傲娇": {
     "actions": [
@@ -123,7 +128,8 @@
     ],
     "motions": [
       "zoom"
-    ]
+    ],
+    "visual_direction": "低角度近景，夸张抬下巴，半眯眼侧视，嘴角微撇，身体扭向另一侧。"
   },
   "疲惫": {
     "actions": [
@@ -143,7 +149,8 @@
     ],
     "motions": [
       "zoom"
-    ]
+    ],
+    "visual_direction": "全身俯视，四肢摊开瘫成一团，身体柔软压扁，眼睛半闭、神态毫无力气。"
   },
   "崩溃": {
     "actions": [
@@ -164,7 +171,8 @@
     "motions": [
       "shake",
       "zoom"
-    ]
+    ],
+    "visual_direction": "上半身近景，两爪抱头挤压脸颊，眼睛瞪大，嘴巴大张，身体倾斜，像在抓狂。"
   },
   "疑惑": {
     "actions": [
@@ -185,7 +193,8 @@
     "motions": [
       "zoom",
       "shake"
-    ]
+    ],
+    "visual_direction": "脸部鱼眼近景，脑袋大幅歪斜，眼睛一大一小或眉眼高低错落，身体略微后仰。"
   },
   "开心": {
     "actions": [
@@ -205,7 +214,8 @@
     ],
     "motions": [
       "bounce"
-    ]
+    ],
+    "visual_direction": "面部和上半身近景，眼睛笑成弯月，嘴巴大张，脸颊上扬，身体向上弹起、双爪欢呼。"
   },
   "围观": {
     "actions": [
@@ -224,7 +234,8 @@
     ],
     "motions": [
       "zoom"
-    ]
+    ],
+    "visual_direction": "近景，从画面边缘探出放大的脑袋和一只爪子，眼睛睁圆侧看，像在好奇偷听。"
   },
   "忙碌": {
     "actions": [
@@ -245,7 +256,8 @@
     "motions": [
       "shake",
       "bounce"
-    ]
+    ],
+    "visual_direction": "俯角上半身，双爪快速拍打键盘，身体前倾，眉眼紧张，前爪透视略微放大。"
   },
   "尴尬": {
     "actions": [
@@ -264,7 +276,8 @@
     ],
     "motions": [
       "zoom"
-    ]
+    ],
+    "visual_direction": "上半身侧面，身体缩起、一爪捂住半张脸，眼睛从爪边偷看，身体扭转准备溜走。"
   },
   "得意": {
     "actions": [
@@ -284,6 +297,7 @@
     "motions": [
       "bounce",
       "zoom"
-    ]
+    ],
+    "visual_direction": "低角度近景，挺胸扬下巴，眼睛弯起，嘴角上扬，一只爪子叉腰或自信指向自己。"
   }
 }

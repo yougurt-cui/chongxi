@@ -10,6 +10,9 @@ def test_prompt_contains_nine_different_creative_actions():
     assert '{{creative_items}}' not in prompt
     assert all(f'{number}.' in prompt for number in range(1, 10))
     assert '禁止任何文字' in prompt
+    assert '漫画式局部夸张' in prompt
+    assert prompt.count('表情和构图：') == 9
+    assert all(item.get('visual_direction') for item in emoji.LIBRARY.values())
 
 
 def test_nine_emoji_outputs_include_static_and_animated(monkeypatch):
@@ -61,3 +64,14 @@ def test_bad_grid_rejected():
     Image.new('RGB', (300, 100), 'orange').save(source, 'JPEG')
     with pytest.raises(ValueError):
         emoji.make_emoji(source.getvalue())
+
+
+def test_bundled_font_covers_caption_library(monkeypatch):
+    monkeypatch.delenv('PET_EMOJI_FONT_PATH', raising=False)
+    font = emoji._font(46)
+    assert str(font.path).endswith('ZCOOLKuaiLe-Regular.ttf')
+    missing = bytes(font.getmask('\U0010ffff'))
+    for category in emoji.LIBRARY.values():
+        for caption in category['captions']:
+            for char in caption:
+                assert bytes(font.getmask(char)) != missing, char
