@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import logging
 import os
 import re
@@ -23,6 +24,7 @@ from app_config import get_ark_image_config, get_mysql_config
 from services.miniprogram_moment_image_service import upload_moment_image
 from services.miniprogram_image_prompts import PROMPT_LIMIT, PROMPTS
 from services import chengwu_pet_badge as badge
+from services import miniprogram_pet_emoji as pet_emoji
 
 # Prompts are intentionally empty until the corresponding style is supplied.
 BADGE_STYLES = {
@@ -62,29 +64,7 @@ BADGE_STYLES = {
 采用直径58mm的正圆形徽章素材构图，1:1正方形画布内接正圆。宠物为唯一视觉主体，居中半身构图，主体占圆形画面约75%—80%。完整保留宠物头部、耳朵、财神帽及金元宝，重要元素距离圆形裁切边缘至少3mm。
 
 圆形内部图案铺满至边缘，不留白边，不添加外圈边框、实体徽章效果或水印。圆形外部为透明背景，超高清细节，仅输出可用于实体徽章制作的平面图案。'''},
-    'pet-attitude': {'name': '毛孩子有脾气', 'prompt': '''以用户上传的宠物照片为唯一主体外貌参考，准确识别并保留宠物的物种、品种特征、毛色分布、花纹、五官比例、耳朵形状、眼睛颜色及标志性外貌特征，确保主人能够一眼认出自己的毛孩子。
-
-将宠物创作为一个极具个性、圆滚滚、毛茸茸的3D萌趣表情包角色，融合高品质3D动画电影渲染、柔软绒毛材质、极简主义设计与趣味情绪表达。
-
-宠物具有适度夸张的圆润身体、饱满脸颊、紧凑四肢和蓬松柔软的毛发。保留原本的品种特征，不改变原有毛色及花纹，不将所有宠物统一成相同的脸型。
-
-宠物身体微微侧转，头部略微偏向一侧，双眼半眯，眼珠斜向镜头，呈现三分嫌弃、三分傲娇、四分漫不经心的神态，形成强烈的反差萌和喜剧效果，但不出现凶狠、恐怖或过度扭曲的五官。
-
-采用高品质3D渲染、真实细腻的绒毛材质、柔软蓬松的毛发层次、光线追踪、全局光照及柔和环境光。毛发根根可见，具有温暖柔软的触感，避免塑料感、黏土感和生硬的玩具质感。
-
-背景采用简洁干净的奶白色或浅奶油色，搭配柔和自然的落地阴影，不添加复杂场景、服装、道具及多余装饰。
-
-画面上方加入一句简短、有梗、适合表情包风格的中文文案，仅显示这一句：“{caption}”。
-
-文字采用粗圆、俏皮、不规则的手写字体或萌趣涂鸦字体，颜色为{color}。文字可略带弧度，和宠物表情形成呼应，确保文字准确清晰，不遮挡耳朵及面部。
-
-可在文字两侧适度加入简单的表情线、感叹线、小符号等轻量涂鸦装饰，但不要过多，不要喧宾夺主。
-
-采用直径58mm的标准正圆形徽章素材构图，1:1正方形画布内接正圆。宠物为唯一视觉主体，采用紧凑的居中构图，主体占圆形画面约75%—80%，上方预留适量文字空间。优先突出宠物面部表情、圆润身体和短小爪子，避免大面积留空。
-
-宠物耳朵、面部、身体轮廓及文字完整保留，重要元素距离圆形裁切边缘至少3mm。
-
-圆形内部奶白色背景完整铺满至圆形边缘，不留额外白边，不添加描边、外圈边框、实体徽章效果、水印或其他无关文字。圆形外部为透明背景。超高清画质，仅输出可用于58mm实体徽章制作的平面图案。'''},
+    'pet-attitude': {'name': '毛孩子有脾气', 'prompt': pet_emoji.MARKER + pet_emoji.PROMPT},
     'cat-cultivator': {'name': '喵系修行者', 'prompt': '''以用户上传的猫咪照片为唯一外貌与体型参考，准确保留猫咪的毛色分布、花纹、五官比例、耳朵形状、毛发长度、头身比例和神态特征，确保一眼可认。
 
 将猫咪创作为“山林入定”的东方禅意修行者，拟人化仅体现在动作与气质上，不改变真实猫咪的身体结构，不出现人类身体或手掌。
@@ -110,12 +90,6 @@ CAT_CULTIVATOR_CAPTIONS = (
     '烦恼退散，原地躺平', '今天不营业，改天再佛', '先睡一觉，再谈顿悟', '参的是禅，等的是饭',
     '喵生无常，先吃猫条', '心平气和，偶尔炸毛', '功德+1，起床失败', '修仙可以，早起不行',
 )
-LUCKY_CAT_CAPTIONS = (
-    '你瞅啥？', '就这？', '莫挨老子', '本喵不爽', '看什么看', '别惹我', '有事？',
-    '本喵很忙', '今天不营业', '别烦', '我真的会谢', '懂？', '想挨揍咩？', '本喵无语',
-    '懒得理你', '你礼貌吗？', '本喵高冷中', '退！退！退！', '少来烦我', '有点脾气',
-)
-LUCKY_CAT_COLORS = ('柔和天蓝色', '奶油黄色', '蜜桃粉', '薄荷绿色')
 
 def get_image_config():
     config = get_ark_image_config()
@@ -175,6 +149,14 @@ def init_tables():
                 cursor.execute(f"""CREATE TABLE IF NOT EXISTS {TABLE}_badge (
                     task_id CHAR(32) PRIMARY KEY, receipt VARCHAR(128) NULL, next_check DATETIME NULL
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4""")
+                cursor.execute(f"""CREATE TABLE IF NOT EXISTS {TABLE}_input (
+                    task_id CHAR(32) PRIMARY KEY,
+                    content_type VARCHAR(32) NOT NULL,
+                    image_data MEDIUMBLOB NOT NULL
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4""")
+                cursor.execute(f"""CREATE TABLE IF NOT EXISTS {TABLE}_emoji (
+                    task_id CHAR(32) PRIMARY KEY, items_json TEXT NOT NULL
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4""")
             conn.commit()
         _schema_ready = True
 
@@ -199,7 +181,9 @@ def _find(user_id, *, task_id=None, request_id=None):
     column, value = ('id', task_id) if task_id else ('request_id', request_id)
     with _connect() as conn:
         with conn.cursor() as cursor:
-            cursor.execute(f'SELECT * FROM {TABLE} WHERE user_id=%s AND {column}=%s LIMIT 1', (user_id, value))
+            cursor.execute(f'''SELECT t.*, EXISTS(SELECT 1 FROM {TABLE}_input i WHERE i.task_id=t.id) AS has_input_image,
+                (SELECT e.items_json FROM {TABLE}_emoji e WHERE e.task_id=t.id) AS emoji_items_json
+                FROM {TABLE} t WHERE t.user_id=%s AND t.{column}=%s LIMIT 1''', (user_id, value))
             return cursor.fetchone()
 
 
@@ -208,21 +192,46 @@ def _insert(row):
         with conn.cursor() as cursor:
             cursor.execute(f"INSERT INTO {TABLE} (id,user_id,request_id,input_hash,prompt,model,status,active_user,created_at,updated_at) VALUES (%s,%s,%s,%s,%s,%s,'pending',%s,UTC_TIMESTAMP(),UTC_TIMESTAMP())",
                            (row['id'], row['user_id'], row['request_id'], row['input_hash'], row['prompt'], row['model'], row['user_id']))
+            cursor.execute(f'INSERT INTO {TABLE}_input (task_id,content_type,image_data) VALUES (%s,%s,%s)',
+                           (row['id'], row['_input_type'], row['_input_content']))
             if row['model'] == badge.MODEL:
                 cursor.execute(f'INSERT INTO {TABLE}_badge (task_id) VALUES (%s)', (row['id'],))
         conn.commit()
 
 
-def _update(task_id, status, *, image_url=None, error=None):
+def _update(task_id, status, *, image_url=None, error=None, emoji_items=None):
     with _connect() as conn:
         with conn.cursor() as cursor:
             cursor.execute(f"UPDATE {TABLE} SET status=%s,image_url=%s,error=%s,active_user=IF(%s IN ('succeeded','failed'),NULL,active_user),updated_at=UTC_TIMESTAMP() WHERE id=%s AND status IN ('pending','generating')",
                            (status, image_url, error, status, task_id))
+            if emoji_items is not None and cursor.rowcount:
+                cursor.execute(f'INSERT INTO {TABLE}_emoji (task_id,items_json) VALUES (%s,%s)',
+                               (task_id, json.dumps(emoji_items, ensure_ascii=False)))
         conn.commit()
 
 
 def _public(row):
-    return {key: row.get(key) for key in ('id', 'status', 'image_url', 'error')}
+    result = {key: row.get(key) for key in ('id', 'status', 'image_url', 'error')}
+    if row.get('has_input_image'):
+        result['input_image_url'] = f"/api/miniprogram/image-generations/{row['id']}/input-image"
+    if row.get('emoji_items_json'):
+        result['emoji_items'] = json.loads(row['emoji_items_json'])
+    return result
+
+
+def get_input_image(user_id, task_id):
+    if not re.fullmatch(r'[a-f0-9]{32}', task_id or ''):
+        raise LookupError('图片不存在')
+    init_tables()
+    with _connect() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute(f'''SELECT i.content_type, i.image_data FROM {TABLE}_input i
+                JOIN {TABLE} t ON t.id=i.task_id WHERE t.id=%s AND t.user_id=%s LIMIT 1''',
+                           (task_id, user_id))
+            row = cursor.fetchone()
+    if not row:
+        raise LookupError('图片不存在')
+    return row
 
 
 def validate_input(image_file, prompt, request_id):
@@ -232,7 +241,9 @@ def validate_input(image_file, prompt, request_id):
         raise ValueError('request_id 格式不正确')
     if image_file is None:
         raise ValueError('请上传参考照片')
+    image_file.stream.seek(0)
     content = image_file.stream.read(MAX_BYTES + 1)
+    image_file.stream.seek(0)
     if not content or len(content) > MAX_BYTES:
         raise ValueError('图片不能为空，且不能超过 10MB')
     try:
@@ -359,10 +370,14 @@ def create_task(user_id, image_file, prompt, request_id, style=None):
             if style == 'cat-cultivator':
                 prompt = prompt.replace('{caption}', secrets.choice(CAT_CULTIVATOR_CAPTIONS))
             elif style == 'pet-attitude':
-                prompt = prompt.replace('{caption}', secrets.choice(LUCKY_CAT_CAPTIONS))
-                prompt = prompt.replace('{color}', secrets.choice(LUCKY_CAT_COLORS))
+                prompt = pet_emoji.build_prompt()
             row = dict(id=uuid.uuid4().hex, user_id=user_id, request_id=request_id,
                        input_hash=digest, prompt=prompt, model=config['model'], status='pending')
+            original = image_file.stream.read(MAX_BYTES + 1)
+            image_file.stream.seek(0)
+            with Image.open(BytesIO(original)) as source:
+                content_type = 'image/png' if source.format == 'PNG' else 'image/jpeg'
+            row.update(_input_content=original, _input_type=content_type, has_input_image=True)
             try:
                 _insert(row)
             except pymysql.IntegrityError:
@@ -373,6 +388,8 @@ def create_task(user_id, image_file, prompt, request_id, style=None):
                     raise ValueError('同一 request_id 不能用于不同照片、风格或描述')
                 _slots.release()
                 return _public(row)
+            row.pop('_input_content', None)
+            row.pop('_input_type', None)
         try:
             _executor.submit(_run, row, content, config)
         except Exception:
@@ -436,7 +453,16 @@ def _run(row, content, config):
         _update(row['id'], 'generating')
         generated = generate_reference_image(content, row['prompt'], config)
         saved = upload_moment_image(FileStorage(stream=BytesIO(generated), filename=f"guzi-{row['id']}.jpg", content_type='image/jpeg'), user_id=row['user_id'])
-        _update(row['id'], 'succeeded', image_url=saved['item']['url'])
+        emoji_items = None
+        if row['prompt'].startswith(pet_emoji.MARKER):
+            emoji_items = []
+            for index, item in enumerate(pet_emoji.make_emoji(generated), 1):
+                urls = {}
+                for kind, mime in (('png', 'image/png'), ('gif', 'image/gif')):
+                    image = FileStorage(stream=BytesIO(item[kind]), filename=f'emoji-{row["id"]}-{index}.{kind}', content_type=mime)
+                    urls[kind + '_url'] = upload_moment_image(image, user_id=row['user_id'])['item']['url']
+                emoji_items.append({'caption': item['caption'], **urls})
+        _update(row['id'], 'succeeded', image_url=saved['item']['url'], emoji_items=emoji_items)
     except Exception:
         # Do not expose vendor response bodies, API keys or base64 photos to the client/logs.
         logger.warning('Reference image generation failed: task=%s', row['id'])

@@ -1,0 +1,59 @@
+from io import BytesIO
+from PIL import Image
+import pytest
+from services import miniprogram_pet_emoji as emoji
+
+
+def test_prompt_contains_nine_different_creative_actions():
+    prompt = emoji.build_prompt()
+    assert prompt.startswith(emoji.MARKER)
+    assert '{{creative_items}}' not in prompt
+    assert all(f'{number}.' in prompt for number in range(1, 10))
+    assert '禁止任何文字' in prompt
+
+
+def test_nine_emoji_outputs_include_static_and_animated(monkeypatch):
+    monkeypatch.setattr(emoji, '_match_sheet', lambda sheet: [('好耶', 'bounce')] * 9)
+    source = BytesIO()
+    Image.new('RGB', (300, 300), 'orange').save(source, 'JPEG')
+    results = emoji.make_emoji(source.getvalue())
+    assert len(results) == 9
+    for item in results:
+        with Image.open(BytesIO(item['png'])) as png:
+            assert png.format == 'PNG' and png.size == (320, 320)
+        with Image.open(BytesIO(item['gif'])) as gif:
+            assert gif.format == 'GIF' and gif.n_frames > 1
+
+
+def test_single_vision_call_matches_each_panel(monkeypatch):
+    from services import miniprogram_pet_image_service as vision
+    calls = []
+    monkeypatch.setattr(emoji, 'get_qwen_config', lambda _: {'api_key': 'test'})
+    def recognize(content, cfg, prompt, **kwargs):
+        calls.append(content)
+        return {'items': [{'index': i, 'category': '开心', 'captions': ['好耶']} for i in range(9, 0, -1)]}, 'test'
+    monkeypatch.setattr(vision, 'vision_json', recognize)
+    matches = emoji._match_sheet(Image.new('RGB', (300, 300), 'white'))
+    assert len(calls) == 1
+    assert len(matches) == 9
+    assert all(caption == '好耶' for caption, motion in matches)
+
+
+@pytest.mark.parametrize('items', [
+    [],
+    [{'index': 1, 'category': '开心', 'captions': ['好耶']}] * 9,
+    [{'index': i, 'category': '开心', 'captions': ['不在词库']} for i in range(1, 10)],
+])
+def test_incomplete_or_invalid_batch_is_rejected(monkeypatch, items):
+    from services import miniprogram_pet_image_service as vision
+    monkeypatch.setattr(emoji, 'get_qwen_config', lambda _: {'api_key': 'test'})
+    monkeypatch.setattr(vision, 'vision_json', lambda *args, **kwargs: ({'items': items}, 'test'))
+    with pytest.raises(ValueError):
+        emoji._match_sheet(Image.new('RGB', (300, 300), 'white'))
+
+
+def test_bad_grid_rejected():
+    source = BytesIO()
+    Image.new('RGB', (300, 100), 'orange').save(source, 'JPEG')
+    with pytest.raises(ValueError):
+        emoji.make_emoji(source.getvalue())

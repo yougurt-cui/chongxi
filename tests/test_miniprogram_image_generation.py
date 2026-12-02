@@ -1,4 +1,5 @@
 import base64
+import json
 from io import BytesIO
 from types import SimpleNamespace
 import threading
@@ -57,10 +58,18 @@ def runtime(monkeypatch):
         rows[row['id']] = row.copy()
     def update(task_id, status, **kw):
         if rows[task_id]['status'] in ('pending', 'generating'):
+            if kw.get('emoji_items') is not None:
+                kw['emoji_items_json'] = json.dumps(kw.pop('emoji_items'), ensure_ascii=False)
             rows[task_id].update(status=status, **kw)
     monkeypatch.setattr(service, '_find', find)
     monkeypatch.setattr(service, '_insert', insert)
     monkeypatch.setattr(service, '_update', update)
+    def input_image(user, task_id):
+        row = rows.get(task_id)
+        if not row or row['user_id'] != user or '_input_content' not in row:
+            raise LookupError('图片不存在')
+        return {'image_data': row['_input_content'], 'content_type': row['_input_type']}
+    monkeypatch.setattr(service, 'get_input_image', input_image)
     monkeypatch.setattr(service, '_executor', SimpleNamespace(submit=lambda fn, *args: jobs.append((fn, args))))
     class Response:
         def __enter__(self): return self
@@ -104,7 +113,7 @@ def test_full_flow_idempotency_and_owner(runtime):
     result = client.get(URL + '/' + task['id'], headers={'Authorization': 'Bearer alice'})
     assert result.json['item']['status'] == 'succeeded'
     assert result.json['item']['image_url'].endswith('/output')
-    assert set(result.json['item']) == {'id', 'status', 'image_url', 'error'}
+    assert set(result.json['item']) == {'id', 'status', 'image_url', 'error', 'input_image_url'}
     url, options = calls[0]
     assert url.endswith('/images/generations')
     assert options['json']['image'].startswith('data:image/jpeg;base64,')
@@ -112,6 +121,45 @@ def test_full_flow_idempotency_and_owner(runtime):
     assert options['json']['size'] == '2048x2048'
     assert options['json']['model'] == 'test-model'
     assert submit(client, request_id='s' * 16).status_code == 202
+
+
+def test_original_image_is_preserved_and_owner_only(runtime):
+    client, rows, jobs, calls = runtime
+    task = submit(client).json['item']
+    input_url = task['input_image_url']
+    assert client.get(input_url).status_code == 401
+    assert client.get(input_url, headers={'Authorization': 'Bearer bob'}).status_code == 404
+    response = client.get(input_url, headers={'Authorization': 'Bearer alice'})
+    assert response.status_code == 200
+    assert response.data == photo()
+    assert response.content_type == 'image/png'
+    assert response.headers['Cache-Control'] == 'private, no-store'
+    assert submit(client).json['item']['input_image_url'] == input_url
+
+
+def test_task_and_original_are_inserted_in_one_transaction(monkeypatch):
+    statements = []
+    class Cursor:
+        def __enter__(self): return self
+        def __exit__(self, *args): pass
+        def execute(self, sql, params): statements.append((sql, params))
+    class Connection:
+        committed = False
+        def __enter__(self): return self
+        def __exit__(self, *args): pass
+        def cursor(self): return Cursor()
+        def commit(self): self.committed = True
+    connection = Connection()
+    monkeypatch.setattr(service, '_connect', lambda: connection)
+    original = photo()
+    row = dict(id='a' * 32, user_id='alice', request_id='r' * 16,
+               input_hash='b' * 64, prompt='画猫', model='model',
+               _input_type='image/png', _input_content=original)
+    service._insert(row)
+    assert connection.committed
+    assert len(statements) == 2
+    assert 'miniprogram_image_generation_input' in statements[1][0]
+    assert statements[1][1] == (row['id'], 'image/png', original)
 
 
 def test_worker_failure_releases_slot(runtime, monkeypatch):
@@ -246,26 +294,48 @@ def test_cat_cultivator_caption_is_selected_once_per_task(runtime, monkeypatch):
     assert calls[0][1]['json']['model'] == service.BADGE_MODEL
 
 
-def test_pet_attitude_caption_and_color_are_selected_once(runtime, monkeypatch):
+def test_pet_attitude_generates_and_returns_nine_png_and_gif_pairs(runtime, monkeypatch):
     client, rows, jobs, calls = runtime
-    choices = []
-    def choose(options):
-        choices.append(options)
-        return options[0]
-    monkeypatch.setattr(service.secrets, 'choice', choose)
+    builds = []
+    monkeypatch.setattr(service.pet_emoji, 'build_prompt', lambda: builds.append(True) or service.pet_emoji.MARKER + '9动作')
+    monkeypatch.setattr(service.pet_emoji, 'make_emoji', lambda _: [dict(caption='好耶', png=b'png', gif=b'gif') for _ in range(9)])
+    uploaded = []
+    def save(image, **kwargs):
+        uploaded.append((image.filename, image.content_type, image.stream.read()))
+        return {'item': {'url': '/images/' + image.filename}}
+    monkeypatch.setattr(service, 'upload_moment_image', save)
     def request():
         return client.post(URL, headers={'Authorization': 'Bearer alice'}, data={
             'image': (BytesIO(photo()), 'cat.png'), 'style': 'pet-attitude', 'request_id': 'l' * 16})
     first = request()
     assert first.status_code == 202
     assert request().json['item']['id'] == first.json['item']['id']
-    assert len(choices) == 2 and len(jobs) == 1
+    assert len(builds) == 1 and len(jobs) == 1
     fn, args = jobs.pop()
     fn(*args)
     prompt = calls[0][1]['json']['prompt']
-    assert '你瞅啥？' in prompt and '柔和天蓝色' in prompt
-    assert '{caption}' not in prompt and '{color}' not in prompt
+    assert prompt == service.pet_emoji.MARKER + '9动作'
     assert calls[0][1]['json']['model'] == service.BADGE_MODEL
+    item = client.get(URL + '/' + first.json['item']['id'], headers={'Authorization': 'Bearer alice'}).json['item']
+    assert len(item['emoji_items']) == 9
+    assert len(uploaded) == 19
+    assert item['emoji_items'][0]['png_url'].endswith('.png')
+    assert item['emoji_items'][0]['gif_url'].endswith('.gif')
+
+
+def test_pet_attitude_failure_does_not_report_success(runtime, monkeypatch):
+    client, rows, jobs, calls = runtime
+    def fail(_):
+        raise ValueError('model returned invalid captions')
+    monkeypatch.setattr(service.pet_emoji, 'make_emoji', fail)
+    response = client.post(URL, headers={'Authorization': 'Bearer alice'}, data={
+        'image': (BytesIO(photo()), 'cat.png'), 'style': 'pet-attitude', 'request_id': 'z' * 16})
+    task_id = response.json['item']['id']
+    fn, args = jobs.pop()
+    fn(*args)
+    item = client.get(URL + '/' + task_id, headers={'Authorization': 'Bearer alice'}).json['item']
+    assert item['status'] == 'failed'
+    assert 'emoji_items' not in item
 
 
 def test_lucky_cat_uses_fixed_fortune_prompt(runtime, monkeypatch):

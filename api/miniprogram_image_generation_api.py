@@ -1,7 +1,7 @@
 """Reference-photo image generation routes for authenticated mini-program users."""
 import logging
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, Response, jsonify, request
 from services.miniprogram_auth_service import require_user_by_token
 from services import miniprogram_image_generation_service as service
 from services.miniprogram_image_prompts import PROMPTS, PROMPT_LIMIT
@@ -48,6 +48,21 @@ def create_image_generation():
 @image_generation_api.get('/<task_id>')
 def get_image_generation(task_id):
     return _respond(lambda user_id: service.get_task(user_id, task_id))
+
+
+@image_generation_api.get('/<task_id>/input-image')
+def get_input_image(task_id):
+    try:
+        image = service.get_input_image(_user_id(), task_id)
+        return Response(image['image_data'], mimetype=image['content_type'],
+                        headers={'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff'})
+    except PermissionError:
+        return jsonify(ok=False, error='请先登录'), 401
+    except LookupError:
+        return jsonify(ok=False, error='图片不存在'), 404
+    except Exception:
+        logger.warning('Input image retrieval failed')
+        return jsonify(ok=False, error='图片暂时不可用'), 503
 
 
 @image_generation_api.get('/prompts')
