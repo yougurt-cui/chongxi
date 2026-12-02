@@ -455,13 +455,17 @@ def _run(row, content, config):
         saved = upload_moment_image(FileStorage(stream=BytesIO(generated), filename=f"guzi-{row['id']}.jpg", content_type='image/jpeg'), user_id=row['user_id'])
         emoji_items = None
         if row['prompt'].startswith(pet_emoji.MARKER):
+            items = pet_emoji.make_emoji(generated)
+            grid = FileStorage(stream=BytesIO(pet_emoji.make_grid(items)),
+                               filename=f'emoji-grid-{row["id"]}.png', content_type='image/png')
+            saved = upload_moment_image(grid, user_id=row['user_id'])
             emoji_items = []
-            for index, item in enumerate(pet_emoji.make_emoji(generated), 1):
-                urls = {}
-                for kind, mime in (('png', 'image/png'), ('gif', 'image/gif')):
-                    image = FileStorage(stream=BytesIO(item[kind]), filename=f'emoji-{row["id"]}-{index}.{kind}', content_type=mime)
-                    urls[kind + '_url'] = upload_moment_image(image, user_id=row['user_id'])['item']['url']
-                emoji_items.append({'caption': item['caption'], **urls})
+            for index, item in enumerate(items, 1):
+                image = FileStorage(stream=BytesIO(item['png']),
+                                    filename=f'emoji-{row["id"]}-{index}.png', content_type='image/png')
+                url = upload_moment_image(image, user_id=row['user_id'])['item']['url']
+                # Existing clients can still read gif_url; the asset is static PNG.
+                emoji_items.append({'caption': item['caption'], 'png_url': url, 'gif_url': url})
         _update(row['id'], 'succeeded', image_url=saved['item']['url'], emoji_items=emoji_items)
     except Exception:
         # Do not expose vendor response bodies, API keys or base64 photos to the client/logs.

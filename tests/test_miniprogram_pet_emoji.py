@@ -16,8 +16,15 @@ def test_prompt_contains_nine_different_creative_actions():
     assert all(item.get('visual_direction') for item in emoji.LIBRARY.values())
 
 
-def test_nine_emoji_outputs_include_static_and_animated(monkeypatch):
-    monkeypatch.setattr(emoji, '_match_sheet', lambda sheet: [('好耶', 'bounce', None, '开心')] * 9)
+def test_nine_emoji_outputs_are_transparent_static_pngs(monkeypatch):
+    monkeypatch.setattr(emoji, '_match_sheet', lambda sheet: [('好耶', '开心')] * 9)
+    def cutout(image):
+        image = image.convert('RGBA')
+        alpha = Image.new('L', image.size, 0)
+        ImageDraw.Draw(alpha).rectangle((20, 20, image.width - 20, image.height - 20), fill=255)
+        image.putalpha(alpha)
+        return image
+    monkeypatch.setattr(emoji, '_remove_background', cutout)
     source = BytesIO()
     grid = Image.new('RGB', (300, 300), 'orange')
     for y in range(0, 300, 100):
@@ -29,8 +36,11 @@ def test_nine_emoji_outputs_include_static_and_animated(monkeypatch):
     for item in results:
         with Image.open(BytesIO(item['png'])) as png:
             assert png.format == 'PNG' and png.size == (320, 320)
-        with Image.open(BytesIO(item['gif'])) as gif:
-            assert gif.format == 'GIF' and gif.n_frames > 1
+            assert png.mode == 'RGBA' and png.getpixel((0, 0))[3] == 0
+        assert 'gif' not in item
+    with Image.open(BytesIO(emoji.make_grid(results))) as grid:
+        assert grid.size == (960, 960) and grid.mode == 'RGBA'
+        assert grid.getpixel((0, 0))[3] == 0
 
 
 def test_single_vision_call_matches_each_panel(monkeypatch):
@@ -42,15 +52,14 @@ def test_single_vision_call_matches_each_panel(monkeypatch):
         choices = json.loads(prompt.split('候选库：', 1)[1])
         assert all(len(options) <= 12 for options in choices.values())
         chosen = choices['开心'][0]
-        return {'items': [{'index': i, 'category': '开心', 'captions': [chosen],
-                           'local': {'kind': 'mouth', 'box': [300, 300, 600, 500], 'confidence': 'high'}}
+        return {'items': [{'index': i, 'category': '开心', 'captions': [chosen]}
                           for i in range(9, 0, -1)]}, 'test'
     monkeypatch.setattr(vision, 'vision_json', recognize)
     matches = emoji._match_sheet(Image.new('RGB', (300, 300), 'white'))
     assert len(calls) == 1
     assert len(matches) == 9
-    assert all(caption in emoji.LIBRARY['开心']['captions'] and local['kind'] == 'mouth'
-               for caption, motion, local, category in matches)
+    assert all(caption in emoji.LIBRARY['开心']['captions'] and category == '开心'
+               for caption, category in matches)
 
 
 @pytest.mark.parametrize('items', [
@@ -84,30 +93,6 @@ def test_bundled_font_covers_caption_library(monkeypatch):
                 assert bytes(font.getmask(char)) != missing, char
 
 
-def test_local_feature_must_match_emotion_and_be_confident():
-    candidate = {'kind': 'paw', 'box': [200, 200, 400, 400], 'confidence': 'high'}
-    assert emoji._validate_local(candidate, '回应') == {'kind': 'paw', 'box': [200, 200, 400, 400]}
-    assert emoji._validate_local(candidate, '开心') is None
-    assert emoji._validate_local({**candidate, 'confidence': 'low'}, '回应') is None
-    assert emoji._validate_local({**candidate, 'box': [0, 200, 400, 400]}, '回应') is None
-    assert emoji._validate_local({**candidate, 'box': [200, 200, 900, 900]}, '回应') is None
-
-
-@pytest.mark.parametrize('kind', ['paw', 'mouth'])
-def test_local_animation_changes_only_near_selected_feature(kind):
-    image = Image.new('RGB', (200, 200), 'white')
-    draw = ImageDraw.Draw(image)
-    for x in range(50, 150, 5):
-        draw.line((x, 50, x, 150), fill='black', width=2)
-    for y in range(50, 150, 5):
-        draw.line((50, y, 150, y), fill='blue', width=2)
-    local = {'kind': kind, 'box': [300, 300, 700, 700]}
-    animated = emoji._animate_local(image, local, 1.5707963267948966)
-    assert animated.tobytes() != image.tobytes()
-    assert animated.crop((0, 0, 20, 20)).tobytes() == image.crop((0, 0, 20, 20)).tobytes()
-    assert emoji._animate_local(image, None, 1).tobytes() == image.tobytes()
-
-
 def test_v3_theme_phrases_are_all_available_in_emotion_library():
     source = json.loads((emoji.ROOT / 'pet_emoji_captions_v3.json').read_text(encoding='utf-8'))
     assert len(source['themes']) == 14
@@ -130,44 +115,14 @@ def test_out_of_sample_but_existing_phrase_is_rejected(monkeypatch):
         emoji._match_sheet(Image.new('RGB', (300, 300), 'white'))
 
 
-@pytest.mark.parametrize(('caption', 'beats'), [
-    ('来啦！', 2), ('这就去办', 4), ('OK！', 1), ('好，来啦', 3),
-])
-def test_silent_speech_beats_follow_caption(caption, beats):
-    envelope = emoji._speech_envelope(caption)
-    assert envelope.count(1.0) == beats
-    assert envelope[:3] == [0.0, 0.65, 1.0]
-    assert envelope[-3:] == [0.0, 0.0, 0.0]
 
-
-def test_silent_speech_punctuation_pauses_and_empty_caption_falls_back():
-    assert len(emoji._speech_envelope('好，来')) == len(emoji._speech_envelope('好来')) + 2
-    assert emoji._speech_envelope('！？') == []
-
-
-def test_speech_mouth_allowed_for_all_emotions_and_fallback_preserved():
-    candidate = {'kind': 'mouth', 'box': [200, 200, 400, 400], 'confidence': 'high'}
-    assert all(emoji._validate_local(candidate, category) for category in emoji.LIBRARY)
-    assert emoji._validate_local({**candidate, 'confidence': 'low'}, '回应') is None
-    assert emoji._validate_local({'kind': 'paw', 'box': [200, 200, 400, 400],
-                                  'confidence': 'high'}, '回应')['kind'] == 'paw'
-
-
-def test_gif_generation_passes_text_driven_mouth_envelope(monkeypatch):
-    local = {'kind': 'mouth', 'box': [200, 200, 400, 400]}
-    monkeypatch.setattr(emoji, '_match_sheet', lambda sheet: [('来啦！', 'zoom', local, '回应')] * 9)
-    observed = []
-    def frame(tile, caption, motion='none', phase=0, local=None, category=None, mouth_openness=None):
-        if local:
-            observed.append(mouth_openness)
-        level = round((mouth_openness or 0) * 200)
-        return Image.new('RGB', (32, 32), (level, 0, 0))
-    monkeypatch.setattr(emoji, '_frame', frame)
-    source = BytesIO()
-    Image.new('RGB', (300, 300), 'white').save(source, 'JPEG')
-    items = emoji.make_emoji(source.getvalue())
-    envelope = emoji._speech_envelope('来啦！')
-    assert len(items) == 9
-    assert observed == envelope * 9
-    with Image.open(BytesIO(items[0]['gif'])) as gif:
-        assert gif.n_frames > 1
+def test_real_segmentation_preserves_subject_and_transparent_background():
+    image = Image.new('RGB', (320, 320), 'white')
+    draw = ImageDraw.Draw(image)
+    draw.ellipse((70, 35, 250, 300), fill='#613624')
+    draw.ellipse((100, 105, 130, 135), fill='white')
+    draw.ellipse((190, 105, 220, 135), fill='white')
+    result = emoji._remove_background(image)
+    assert result.mode == 'RGBA'
+    assert result.getpixel((0, 0))[3] == 0
+    assert result.getpixel((160, 160))[3] > 200

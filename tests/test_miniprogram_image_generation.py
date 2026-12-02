@@ -294,11 +294,11 @@ def test_cat_cultivator_caption_is_selected_once_per_task(runtime, monkeypatch):
     assert calls[0][1]['json']['model'] == service.BADGE_MODEL
 
 
-def test_pet_attitude_generates_and_returns_nine_png_and_gif_pairs(runtime, monkeypatch):
+def test_pet_attitude_returns_static_transparent_pngs(runtime, monkeypatch):
     client, rows, jobs, calls = runtime
     builds = []
     monkeypatch.setattr(service.pet_emoji, 'build_prompt', lambda: builds.append(True) or service.pet_emoji.MARKER + '9动作')
-    monkeypatch.setattr(service.pet_emoji, 'make_emoji', lambda _: [dict(caption='好耶', png=b'png', gif=b'gif') for _ in range(9)])
+    monkeypatch.setattr(service.pet_emoji, 'make_emoji', lambda _: [dict(caption='好耶', png=photo()) for _ in range(9)])
     uploaded = []
     def save(image, **kwargs):
         uploaded.append((image.filename, image.content_type, image.stream.read()))
@@ -318,9 +318,11 @@ def test_pet_attitude_generates_and_returns_nine_png_and_gif_pairs(runtime, monk
     assert calls[0][1]['json']['model'] == service.BADGE_MODEL
     item = client.get(URL + '/' + first.json['item']['id'], headers={'Authorization': 'Bearer alice'}).json['item']
     assert len(item['emoji_items']) == 9
-    assert len(uploaded) == 19
+    assert len(uploaded) == 11
     assert item['emoji_items'][0]['png_url'].endswith('.png')
-    assert item['emoji_items'][0]['gif_url'].endswith('.gif')
+    assert item['emoji_items'][0]['gif_url'] == item['emoji_items'][0]['png_url']
+    assert item['image_url'].endswith('.png')
+    assert all(content_type != 'image/gif' for _, content_type, _ in uploaded)
 
 
 def test_pet_attitude_failure_does_not_report_success(runtime, monkeypatch):
