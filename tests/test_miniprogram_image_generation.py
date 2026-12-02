@@ -364,3 +364,25 @@ def test_felt_badge_uses_existing_prompt_preset(runtime):
     preset = next(item for item in service.PROMPTS if item['id'] == 'felt')
     assert calls[0][1]['json']['prompt'] == preset['prompt']
     assert calls[0][1]['json']['model'] == service.BADGE_MODEL
+
+
+@pytest.mark.parametrize(('play', 'count'), [('voice', 2), ('ask', 1), ('reply', 1), ('feed', 2)])
+def test_emoji_play_presets_return_clean_cutouts_and_reuse_request(runtime, monkeypatch, play, count):
+    client, _, jobs, _ = runtime
+    def post(mode):
+        return client.post(URL, headers={'Authorization': 'Bearer alice'}, data={
+            'image': (BytesIO(photo()), 'pet.png'), 'style': 'pet-attitude',
+            'play': mode, 'request_id': 'p' * 16})
+    assert play in client.get(URL + '/prompts').json['emoji_plays']
+    assert post('unknown').status_code == 400
+    task = post(play).json['item']
+    assert post(play).json['item']['id'] == task['id']
+    assert post('feed' if play == 'voice' else 'voice').status_code == 400
+    assert len(jobs) == 1
+    monkeypatch.setattr(service.pet_emoji, '_remove_background', lambda tile: tile.convert('RGBA'))
+    fn, args = jobs.pop()
+    fn(*args)
+    item = client.get(URL + '/' + task['id'], headers={'Authorization': 'Bearer alice'}).json['item']
+    assert item['status'] == 'succeeded'
+    assert len(item['emoji_items']) == count
+    assert all(set(tile) == {'png_url'} for tile in item['emoji_items'])

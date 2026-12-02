@@ -340,11 +340,13 @@ def _finish_badge(user_id, task_id):
         _slots.release()
 
 
-def create_task(user_id, image_file, prompt, request_id, style=None):
+def create_task(user_id, image_file, prompt, request_id, style=None, play=None):
+    if play is not None and (style != 'pet-attitude' or play not in pet_emoji.PLAY_SCENES):
+        raise ValueError('未知表情玩法')
     if style is not None:
         if style not in BADGE_STYLES or prompt:
             raise ValueError('徽章转绘请选择一种预设风格')
-        prompt = BADGE_STYLES[style]['prompt']
+        prompt = pet_emoji.play_prompt(pet_emoji.PLAY_SCENES[play]) if play else BADGE_STYLES[style]['prompt']
         if not prompt.strip():
             raise ConfigurationError('该徽章风格正在配置中，请稍后再试')
     content, prompt, request_id = validate_input(image_file, prompt, request_id)
@@ -369,7 +371,7 @@ def create_task(user_id, image_file, prompt, request_id, style=None):
         if row is None:
             if style == 'cat-cultivator':
                 prompt = prompt.replace('{caption}', secrets.choice(CAT_CULTIVATOR_CAPTIONS))
-            elif style == 'pet-attitude':
+            elif style == 'pet-attitude' and not play:
                 prompt = pet_emoji.build_prompt()
             row = dict(id=uuid.uuid4().hex, user_id=user_id, request_id=request_id,
                        input_hash=digest, prompt=prompt, model=config['model'], status='pending')
@@ -391,7 +393,7 @@ def create_task(user_id, image_file, prompt, request_id, style=None):
             row.pop('_input_content', None)
             row.pop('_input_type', None)
         try:
-            _executor.submit(_run, row, content, config)
+            _executor.submit(_run, row, content, config, play)
         except Exception:
             _update(row['id'], 'failed', error='任务启动失败，请重试')
             raise
@@ -448,10 +450,20 @@ def generate_reference_image(content, prompt, config):
     return output.getvalue()
 
 
-def _run(row, content, config):
+def _run(row, content, config, play=None):
     try:
         _update(row['id'], 'generating')
         generated = generate_reference_image(content, row['prompt'], config)
+        if play:
+            count = len(pet_emoji.PLAY_SCENES[play])
+            items = []
+            for index, png in enumerate(pet_emoji.play_cutouts(generated, count)):
+                image = FileStorage(stream=BytesIO(png), filename=f'play-{row["id"]}-{index}.png',
+                                    content_type='image/png')
+                url = upload_moment_image(image, user_id=row['user_id'])['item']['url']
+                items.append({'png_url': url})
+            _update(row['id'], 'succeeded', image_url=items[0]['png_url'], emoji_items=items)
+            return
         saved = upload_moment_image(FileStorage(stream=BytesIO(generated), filename=f"guzi-{row['id']}.jpg", content_type='image/jpeg'), user_id=row['user_id'])
         emoji_items = None
         if row['prompt'].startswith(pet_emoji.MARKER):

@@ -18,6 +18,40 @@ LIBRARY = json.loads((ROOT / 'pet_emoji_library.json').read_text(encoding='utf-8
 PROMPT = (ROOT / 'pet_emoji_prompt.txt').read_text(encoding='utf-8')
 MARKER = '【宠物表情九宫格】'
 
+# These presets produce clean cutouts. The mini-program typesets captions locally.
+PLAY_SCENES = {
+    'voice': ('听见拆零食袋，竖耳侧目，眼睛瞪圆', '挤进小纸箱，一只爪子霸气地搭在箱边'),
+    'ask': ('从门框边探头，看向画面右方，眯眼等迟到的朋友',),
+    'reply': ('裹在被子里刚醒，心虚地向画面左方偷瞄',),
+    'feed': ('两爪推着空饭碗，抬头可怜巴巴地讨饭', '已经吃饱，露出肚皮躺倒，嘴角粘着一粒粮'),
+}
+
+
+def play_prompt(scenes):
+    layout = ('画一张居中单宠特写。' if len(scenes) == 1 else
+              '正方形画布左右严格等分两格，左一格右一格，各自包含一只完整宠物和道具，彼此不接触。')
+    return ('以参考照片为唯一宠物外貌依据，保持物种、毛色和花纹，真实毛发、夸张神态。'
+            + layout + '场景依次为：' + '；'.join(scenes)
+            + '。各格背景均为纯白，主体和道具边缘留白，禁止文字、水印和分隔线。')
+
+
+def play_cutouts(generated, count):
+    with Image.open(BytesIO(generated)) as image:
+        sheet = image.convert('RGB')
+    for index in range(count):
+        left = round(index * sheet.width / count)
+        right = round((index + 1) * sheet.width / count)
+        tile = sheet.crop((left, 0, right, sheet.height))
+        tile.thumbnail((640, 640), Image.Resampling.LANCZOS)
+        subject = _remove_background(tile)
+        bounds = subject.getchannel('A').point(lambda a: 255 if a >= 55 else 0).getbbox()
+        if not bounds:
+            raise ValueError('无法识别宠物主体')
+        output = BytesIO()
+        subject.crop(bounds).save(output, 'PNG')
+        yield output.getvalue()
+
+
 _SEGMENT_LOCK = threading.Lock()
 
 

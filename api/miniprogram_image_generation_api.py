@@ -41,7 +41,7 @@ def create_image_generation():
     def create(user_id):
         if request.content_length and request.content_length > service.MAX_BYTES + 64 * 1024:
             raise ValueError('图片不能超过 10MB')
-        return service.create_task(user_id, request.files.get('image'), request.form.get('prompt'), request.form.get('request_id'), request.form.get('style'))
+        return service.create_task(user_id, request.files.get('image'), request.form.get('prompt'), request.form.get('request_id'), request.form.get('style'), request.form.get('play'))
     return _respond(create, 202)
 
 
@@ -70,4 +70,5 @@ def list_image_prompts():
     # Public metadata, available before sign-in; generation still requires auth.
     styles = service.BADGE_STYLES
     return jsonify(ok=True, items=list(PROMPTS), prompt_limit=PROMPT_LIMIT,
+                   emoji_plays=list(service.pet_emoji.PLAY_SCENES),
                    badge_styles=[dict(id=k, name=v['name'], available=bool(v['prompt'].strip())) for k, v in styles.items()])
