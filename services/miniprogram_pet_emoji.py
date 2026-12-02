@@ -15,6 +15,12 @@ LIBRARY = json.loads((ROOT / 'pet_emoji_library.json').read_text(encoding='utf-8
 PROMPT = (ROOT / 'pet_emoji_prompt.txt').read_text(encoding='utf-8')
 MARKER = '【宠物表情九宫格】'
 
+# Only animate features whose motion makes sense for the recognized emotion.
+LOCAL_FEATURES = {
+    '回应': 'paw', '愤怒': 'paw', '开心': 'mouth',
+    '亲昵': 'paw',
+}
+
 
 def build_prompt():
     rng = secrets.SystemRandom()
@@ -37,18 +43,92 @@ def _font(size):
     raise RuntimeError('未配置可用的中文字体')
 
 
+def _validate_local(value, category):
+    """Accept only small, fully visible, high-confidence tile-relative regions."""
+    if not isinstance(value, dict) or value.get('confidence') != 'high':
+        return None
+    kind = LOCAL_FEATURES.get(category)
+    if not kind or value.get('kind') != kind:
+        return None
+    box = value.get('box')
+    if (not isinstance(box, list) or len(box) != 4
+            or any(type(v) is not int or not 0 <= v <= 1000 for v in box)):
+        return None
+    x1, y1, x2, y2 = box
+    if not (30 <= x2 - x1 <= 450 and 30 <= y2 - y1 <= 350):
+        return None
+    # Edge-clipped body parts cannot be deformed safely.
+    if x1 < 30 or y1 < 30 or x2 > 970 or y2 > 970:
+        return None
+    return {'kind': kind, 'box': box}
+
+
+def _animate_local(tile, local, phase):
+    """Apply a subtle, smoothly blended local mesh warp to a visible feature."""
+    if not local or abs(math.sin(phase)) < 1e-6:
+        return tile
+    width, height = tile.size
+    x1, y1, x2, y2 = local['box']
+    cx, cy = (x1 + x2) * width / 2000, (y1 + y2) * height / 2000
+    rx, ry = (x2 - x1) * width / 2000, (y2 - y1) * height / 2000
+    strength = math.sin(phase)
+
+    def source(x, y):
+        nx, ny = (x - cx) / max(rx, 1), (y - cy) / max(ry, 1)
+        # Compact support keeps every point outside the feature unchanged.
+        weight = max(0.0, 1.0 - (nx * nx + ny * ny) / 2.25) ** 2
+        if local['kind'] == 'paw':
+            # A small sideways tip, anchored near the base of the paw.
+            return (x - strength * rx * .18 * (0.7 - ny * .3) * weight, y)
+        # Stretch/compress existing mouth pixels; this is not synthesized speech.
+        return (x, y - strength * (y - cy) * .16 * weight)
+
+    # Restrict work to the affected area, with one pixel of unchanged margin.
+    left = max(0, math.floor(cx - 1.5 * rx) - 1)
+    top = max(0, math.floor(cy - 1.5 * ry) - 1)
+    right = min(width, math.ceil(cx + 1.5 * rx) + 1)
+    bottom = min(height, math.ceil(cy + 1.5 * ry) + 1)
+    patch = tile.crop((left, top, right, bottom))
+    pw, ph = patch.size
+    step = max(2, min(width, height) // 48)
+    xs = list(range(0, pw, step)) + [pw]
+    ys = list(range(0, ph, step)) + [ph]
+
+    def patch_source(x, y):
+        sx, sy = source(left + x, top + y)
+        return sx - left, sy - top
+
+    mesh = []
+    for y0, y1 in zip(ys, ys[1:]):
+        for x0, x1 in zip(xs, xs[1:]):
+            quad = (*patch_source(x0, y0), *patch_source(x0, y1),
+                    *patch_source(x1, y1), *patch_source(x1, y0))
+            mesh.append(((x0, y0, x1, y1), quad))
+    result = tile.copy()
+    result.paste(patch.transform(patch.size, Image.Transform.MESH, mesh, Image.Resampling.BICUBIC), (left, top))
+    return result
+
+
 def _match_sheet(sheet):
     """Match all nine panels in one vision request, validating every result."""
     from services.miniprogram_pet_image_service import vision_json
     cfg = get_qwen_config({'model': os.getenv('QWEN_VISION_MODEL') or 'qwen3-vl-plus'})
     if not cfg.get('api_key'):
         raise RuntimeError('未配置表情识别模型')
-    captions = {name: item['captions'] for name, item in LIBRARY.items()}
+    # Bound prompt size as the library grows while allowing every phrase to be sampled.
+    rng = secrets.SystemRandom()
+    captions = {name: rng.sample(item['captions'], min(12, len(item['captions'])))
+                for name, item in LIBRARY.items()}
     prompt = (
         '图片是严格的3×3九宫格，按从左到右、从上到下编号1到9。'
         '逐格观察实际动作和神态，从候选库为每格选择一个最匹配的分类及该分类中1至3条合适文案。'
         '只返回JSON对象，格式为{"items":[{"index":1,"category":"分类","captions":["文案"]}]}，'
-        '必须返回1至9每个编号各一次，不得编造分类或文案。候选库：'
+        '必须返回1至9每个编号各一次，不得编造分类或文案。'
+        '为适合局部动画的格子可额外给出local字段，格式为'
+        '{"kind":"paw或mouth","box":[左,上,右,下],"confidence":"high"}。'
+        '回应、愤怒、亲昵只标出一只完整可见的前爪；开心只标出清晰可见的嘴部。'
+        'box为该格内部的坐标，左上角[0,0]、右下角[1000,1000]，仅框住目标部位。'
+        '看不清、被遮挡、超出格子或不确定时local返回null，不要猜测。候选库：'
         + json.dumps(captions, ensure_ascii=False)
     )
     image = sheet.copy()
@@ -56,7 +136,7 @@ def _match_sheet(sheet):
     data = BytesIO()
     image.save(data, 'JPEG', quality=88)
     result, _ = vision_json(data.getvalue(), cfg, prompt, timeout=60.0, max_retries=0,
-                            completion_options={'max_tokens': 1400})
+                            completion_options={'max_tokens': 2200})
     entries = result.get('items')
     if not isinstance(entries, list) or len(entries) != 9:
         raise ValueError('表情文案识别不完整')
@@ -71,35 +151,35 @@ def _match_sheet(sheet):
             raise ValueError('表情文案序号错误')
         if not isinstance(category, str) or category not in LIBRARY or not isinstance(choices, list):
             raise ValueError('表情文案分类错误')
-        allowed = set(LIBRARY[category]['captions'])
+        allowed = set(captions[category])
         options = list(dict.fromkeys(v for v in choices if isinstance(v, str) and v in allowed))
         if not options:
             raise ValueError('表情文案识别失败')
-        by_index[index] = (category, options)
-    rng = secrets.SystemRandom()
+        by_index[index] = (category, options, _validate_local(entry.get('local'), category))
     used = set()
     matches = []
     for index in range(1, 10):
-        category, options = by_index[index]
+        category, options, local = by_index[index]
         caption = rng.choice([v for v in options if v not in used] or options)
         used.add(caption)
-        matches.append((caption, rng.choice(LIBRARY[category]['motions'])))
+        matches.append((caption, rng.choice(LIBRARY[category]['motions']), local, category))
     return matches
 
 
-def _frame(tile, caption, motion='none', phase=0):
+def _frame(tile, caption, motion='none', phase=0, local=None, category=None):
     canvas = Image.new('RGB', (320, 320), 'white')
     zoom = 1 + .06 * (1 - math.cos(phase)) if motion == 'zoom' else 1
     # Cover the entire frame, including during motion; no contrasting square mat.
     side = round(340 * zoom)
     image = tile.resize((side, side), Image.Resampling.LANCZOS)
+    image = _animate_local(image, local, phase)
     dx = round(6 * math.sin(phase * 3)) if motion == 'shake' else 0
     dy = -round(10 * abs(math.sin(phase))) if motion == 'bounce' else 0
     canvas.paste(image, ((320 - side) // 2 + dx, (320 - side) // 2 + dy))
     draw = ImageDraw.Draw(canvas)
-    if caption in LIBRARY['愤怒']['captions']:
+    if category == '愤怒':
         draw.line([(15, 34), (27, 43), (17, 49), (31, 57)], fill='#e76558', width=4)
-    elif caption in LIBRARY['开心']['captions'] or caption in LIBRARY['得意']['captions']:
+    elif category in ('开心', '得意'):
         draw.line([(12, 32), (29, 42)], fill='#f5a64b', width=4)
         draw.line([(16, 54), (32, 57)], fill='#f5a64b', width=4)
         draw.line([(308, 32), (291, 42)], fill='#f5a64b', width=4)
@@ -136,9 +216,10 @@ def make_emoji(sheet_bytes):
     for i in range(9):
         row, col = divmod(i, 3); w, h = sheet.size
         tile = sheet.crop((round(col*w/3), round(row*h/3), round((col+1)*w/3), round((row+1)*h/3)))
-        caption, motion = matches[i]
-        png = BytesIO(); _frame(tile, caption, motion).save(png, 'PNG')
-        frames = [_frame(tile, caption, motion, 2*math.pi*j/24) for j in range(24)]
+        tile.thumbnail((420, 420), Image.Resampling.LANCZOS)
+        caption, motion, local, category = matches[i]
+        png = BytesIO(); _frame(tile, caption, motion, category=category).save(png, 'PNG')
+        frames = [_frame(tile, caption, motion, 2*math.pi*j/24, local, category) for j in range(24)]
         gif = BytesIO(); frames[0].save(gif, 'GIF', save_all=True, append_images=frames[1:], duration=80, loop=0, disposal=2)
         items.append({'caption': caption, 'png': png.getvalue(), 'gif': gif.getvalue()})
     return items

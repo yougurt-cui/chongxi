@@ -1,4 +1,5 @@
 from io import BytesIO
+import json
 from PIL import Image, ImageDraw
 import pytest
 from services import miniprogram_pet_emoji as emoji
@@ -16,7 +17,7 @@ def test_prompt_contains_nine_different_creative_actions():
 
 
 def test_nine_emoji_outputs_include_static_and_animated(monkeypatch):
-    monkeypatch.setattr(emoji, '_match_sheet', lambda sheet: [('好耶', 'bounce')] * 9)
+    monkeypatch.setattr(emoji, '_match_sheet', lambda sheet: [('好耶', 'bounce', None, '开心')] * 9)
     source = BytesIO()
     grid = Image.new('RGB', (300, 300), 'orange')
     for y in range(0, 300, 100):
@@ -38,17 +39,23 @@ def test_single_vision_call_matches_each_panel(monkeypatch):
     monkeypatch.setattr(emoji, 'get_qwen_config', lambda _: {'api_key': 'test'})
     def recognize(content, cfg, prompt, **kwargs):
         calls.append(content)
-        return {'items': [{'index': i, 'category': '开心', 'captions': ['好耶']} for i in range(9, 0, -1)]}, 'test'
+        choices = json.loads(prompt.split('候选库：', 1)[1])
+        assert all(len(options) <= 12 for options in choices.values())
+        chosen = choices['开心'][0]
+        return {'items': [{'index': i, 'category': '开心', 'captions': [chosen],
+                           'local': {'kind': 'mouth', 'box': [300, 300, 600, 500], 'confidence': 'high'}}
+                          for i in range(9, 0, -1)]}, 'test'
     monkeypatch.setattr(vision, 'vision_json', recognize)
     matches = emoji._match_sheet(Image.new('RGB', (300, 300), 'white'))
     assert len(calls) == 1
     assert len(matches) == 9
-    assert all(caption == '好耶' for caption, motion in matches)
+    assert all(caption in emoji.LIBRARY['开心']['captions'] and local['kind'] == 'mouth'
+               for caption, motion, local, category in matches)
 
 
 @pytest.mark.parametrize('items', [
     [],
-    [{'index': 1, 'category': '开心', 'captions': ['好耶']}] * 9,
+    [{'index': 1, 'category': '开心', 'captions': ['不在词库']}] * 9,
     [{'index': i, 'category': '开心', 'captions': ['不在词库']} for i in range(1, 10)],
 ])
 def test_incomplete_or_invalid_batch_is_rejected(monkeypatch, items):
@@ -75,3 +82,49 @@ def test_bundled_font_covers_caption_library(monkeypatch):
         for caption in category['captions']:
             for char in caption:
                 assert bytes(font.getmask(char)) != missing, char
+
+
+def test_local_feature_must_match_emotion_and_be_confident():
+    candidate = {'kind': 'paw', 'box': [200, 200, 400, 400], 'confidence': 'high'}
+    assert emoji._validate_local(candidate, '回应') == {'kind': 'paw', 'box': [200, 200, 400, 400]}
+    assert emoji._validate_local(candidate, '开心') is None
+    assert emoji._validate_local({**candidate, 'confidence': 'low'}, '回应') is None
+    assert emoji._validate_local({**candidate, 'box': [0, 200, 400, 400]}, '回应') is None
+    assert emoji._validate_local({**candidate, 'box': [200, 200, 900, 900]}, '回应') is None
+
+
+@pytest.mark.parametrize('kind', ['paw', 'mouth'])
+def test_local_animation_changes_only_near_selected_feature(kind):
+    image = Image.new('RGB', (200, 200), 'white')
+    draw = ImageDraw.Draw(image)
+    for x in range(50, 150, 5):
+        draw.line((x, 50, x, 150), fill='black', width=2)
+    for y in range(50, 150, 5):
+        draw.line((50, y, 150, y), fill='blue', width=2)
+    local = {'kind': kind, 'box': [300, 300, 700, 700]}
+    animated = emoji._animate_local(image, local, 1.5707963267948966)
+    assert animated.tobytes() != image.tobytes()
+    assert animated.crop((0, 0, 20, 20)).tobytes() == image.crop((0, 0, 20, 20)).tobytes()
+    assert emoji._animate_local(image, None, 1).tobytes() == image.tobytes()
+
+
+def test_v3_theme_phrases_are_all_available_in_emotion_library():
+    source = json.loads((emoji.ROOT / 'pet_emoji_captions_v3.json').read_text(encoding='utf-8'))
+    assert len(source['themes']) == 14
+    assert all(len(theme['captions']) == 24 for theme in source['themes'])
+    available = {caption for item in emoji.LIBRARY.values() for caption in item['captions']}
+    for theme in source['themes']:
+        assert set(theme['captions']) <= available
+
+
+def test_out_of_sample_but_existing_phrase_is_rejected(monkeypatch):
+    from services import miniprogram_pet_image_service as vision
+    monkeypatch.setattr(emoji, 'get_qwen_config', lambda _: {'api_key': 'test'})
+    def recognize(content, cfg, prompt, **kwargs):
+        choices = json.loads(prompt.split('候选库：', 1)[1])
+        other = next(x for x in emoji.LIBRARY['开心']['captions'] if x not in choices['开心'])
+        return {'items': [{'index': i, 'category': '开心', 'captions': [other]}
+                          for i in range(1, 10)]}, 'test'
+    monkeypatch.setattr(vision, 'vision_json', recognize)
+    with pytest.raises(ValueError):
+        emoji._match_sheet(Image.new('RGB', (300, 300), 'white'))
