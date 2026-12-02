@@ -9,7 +9,7 @@ from functools import lru_cache
 
 import numpy as np
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
 from app_config import get_qwen_config
 
@@ -33,13 +33,8 @@ def build_prompt():
 
 
 def _font(size):
-    candidates = [os.getenv('PET_EMOJI_FONT_PATH'), str(ROOT / 'assets/fonts/ZCOOLKuaiLe-Regular.ttf'),
-                  '/usr/share/fonts/wqy-microhei/wqy-microhei.ttc',
-                  '/usr/share/fonts/google-droid/DroidSansFallback.ttf', '/System/Library/Fonts/PingFang.ttc']
-    for path in candidates:
-        if path and os.path.isfile(path):
-            return ImageFont.truetype(path, size)
-    raise RuntimeError('未配置可用的中文字体')
+    # A single bundled rounded font keeps the whole set consistent.
+    return ImageFont.truetype(str(ROOT / 'assets/fonts/ZCOOLKuaiLe-Regular.ttf'), size)
 
 
 def _match_sheet(sheet):
@@ -128,26 +123,66 @@ def _remove_background(tile):
     return output
 
 
+def _caption_image(caption):
+    """Render rounded hand-drawn lettering with an outline and subtle shadow."""
+    for size in range(50, 15, -2):
+        font = _font(size)
+        probe = ImageDraw.Draw(Image.new('L', (1, 1)))
+        widths = [probe.textlength(ch, font=font) for ch in caption]
+        spacing = max(2, size // 20)
+        width = round(sum(widths)) + max(0, len(caption) - 1) * spacing
+        padding = 18
+        mask = Image.new('L', (width + 2 * padding, size * 2 + 2 * padding), 0)
+        x = float(padding)
+        for index, (char, char_width) in enumerate(zip(caption, widths)):
+            glyph = Image.new('L', (size * 3, size * 3), 0)
+            pen = ImageDraw.Draw(glyph)
+            # Bold the bundled rounded font slightly; keep small text legible.
+            bold = 1 if size >= 38 else 0
+            pen.text((size, size), char, font=font, fill=255, stroke_width=bold, stroke_fill=255)
+            angle = (-3, 2, -2, 3)[(ord(char) + index) % 4]
+            glyph = glyph.rotate(angle, Image.Resampling.BICUBIC)
+            positioned = Image.new('L', mask.size, 0)
+            offset_y = (-2, 1, 0, 2)[index % 4] if size >= 32 else 0
+            positioned.paste(glyph, (round(x) - size, padding - size + offset_y))
+            mask = ImageChops.lighter(mask, positioned)
+            x += char_width + spacing
+        if mask.getbbox() is None:
+            raise ValueError('表情文案为空')
+        radius = max(3, round(size * .09))
+        outline = mask.filter(ImageFilter.MaxFilter(radius * 2 + 1))
+        shadow = ImageChops.offset(outline, 2, 3).filter(ImageFilter.GaussianBlur(1))
+        shadow = shadow.point(lambda value: round(value * .18))
+        result = Image.new('RGBA', mask.size, (0, 0, 0, 0))
+        result.putalpha(shadow)
+        result.paste((255, 255, 255, 255), (0, 0), outline)
+        result.paste((0, 0, 0, 255), (0, 0), mask)
+        bounds = result.getbbox()
+        result = result.crop(bounds)
+        if result.width <= 288 and result.height <= 86:
+            return result
+    raise ValueError('表情文案过长')
+
+
 def _frame(tile, caption):
-    """Render a static, transparent cutout with a restrained warm accent."""
+    """Place a transparent subject above a separately reserved caption area."""
     subject = _remove_background(tile)
     bbox = subject.getchannel('A').point(lambda value: 255 if value >= 80 else 0).getbbox()
     if not bbox:
         raise ValueError('无法识别宠物主体')
     subject = subject.crop(bbox)
-    subject.thumbnail((250, 235), Image.Resampling.LANCZOS)
+    text = _caption_image(caption)
+    text_top = 310 - text.height
+    # Scale the actual foreground to fit above the caption, keeping even a low
+    # face or unusual pose out of the lettering without guessing face locations.
+    subject.thumbnail((250, text_top - 24), Image.Resampling.LANCZOS)
+    subject_top = max(8, text_top - 10 - subject.height)
     canvas = Image.new('RGBA', (320, 320), (0, 0, 0, 0))
-    canvas.alpha_composite(subject, ((320 - subject.width) // 2, 252 - subject.height))
+    canvas.alpha_composite(subject, ((320 - subject.width) // 2, subject_top))
     draw = ImageDraw.Draw(canvas)
     draw.polygon([(32, 64), (53, 78), (46, 83), (29, 75)], fill='#edae00')
     draw.polygon([(56, 45), (63, 68), (56, 70), (47, 49)], fill='#edae00')
-    size = 43
-    font = _font(size)
-    while draw.textlength(caption, font=font) > 274 and size > 16:
-        size -= 2
-        font = _font(size)
-    draw.text((160, 281), caption, font=font, anchor='mm', fill='#4b2a1b',
-              stroke_width=2, stroke_fill='white')
+    canvas.alpha_composite(text, ((320 - text.width) // 2, text_top))
     return canvas
 
 

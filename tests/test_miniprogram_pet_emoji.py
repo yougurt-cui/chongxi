@@ -1,5 +1,6 @@
 from io import BytesIO
 import json
+import numpy as np
 from PIL import Image, ImageDraw
 import pytest
 from services import miniprogram_pet_emoji as emoji
@@ -11,7 +12,8 @@ def test_prompt_contains_nine_different_creative_actions():
     assert '{{creative_items}}' not in prompt
     assert all(f'{number}.' in prompt for number in range(1, 10))
     assert '禁止任何文字' in prompt
-    assert '漫画式局部夸张' in prompt
+    assert '漫画式夸张表演' in prompt
+    assert '每格必须同时出现醒目的面部夸张和大幅肢体动作' in prompt
     assert prompt.count('表情和构图：') == 9
     assert all(item.get('visual_direction') for item in emoji.LIBRARY.values())
 
@@ -126,3 +128,18 @@ def test_real_segmentation_preserves_subject_and_transparent_background():
     assert result.mode == 'RGBA'
     assert result.getpixel((0, 0))[3] == 0
     assert result.getpixel((160, 160))[3] > 200
+
+
+@pytest.mark.parametrize('caption', ['来啦！', '我看不懂但大受震撼'])
+def test_bold_caption_fits_without_covering_subject(monkeypatch, caption):
+    subject = Image.new('RGBA', (300, 300), (255, 0, 0, 255))
+    monkeypatch.setattr(emoji, '_remove_background', lambda tile: subject)
+    text = emoji._caption_image(caption)
+    assert text.width <= 288 and text.height <= 86
+    pixels = np.asarray(text).reshape(-1, 4)
+    assert np.any(np.all(pixels == [0, 0, 0, 255], axis=1))
+    assert np.any(np.all(pixels == [255, 255, 255, 255], axis=1))
+    result = emoji._frame(Image.new('RGB', (300, 300)), caption)
+    text_top = 310 - text.height
+    lower_pixels = np.asarray(result.crop((0, text_top, 320, 320))).reshape(-1, 4)
+    assert not np.any(np.all(lower_pixels == [255, 0, 0, 255], axis=1))
