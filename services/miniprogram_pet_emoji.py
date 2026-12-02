@@ -3,6 +3,7 @@ import json
 import math
 import os
 import secrets
+import unicodedata
 from io import BytesIO
 from pathlib import Path
 
@@ -47,8 +48,8 @@ def _validate_local(value, category):
     """Accept only small, fully visible, high-confidence tile-relative regions."""
     if not isinstance(value, dict) or value.get('confidence') != 'high':
         return None
-    kind = LOCAL_FEATURES.get(category)
-    if not kind or value.get('kind') != kind:
+    kind = value.get('kind')
+    if kind != 'mouth' and (kind != 'paw' or LOCAL_FEATURES.get(category) != 'paw'):
         return None
     box = value.get('box')
     if (not isinstance(box, list) or len(box) != 4
@@ -63,15 +64,18 @@ def _validate_local(value, category):
     return {'kind': kind, 'box': box}
 
 
-def _animate_local(tile, local, phase):
+def _animate_local(tile, local, phase, mouth_openness=None):
     """Apply a subtle, smoothly blended local mesh warp to a visible feature."""
-    if not local or abs(math.sin(phase)) < 1e-6:
+    if not local:
+        return tile
+    strength = (mouth_openness if local['kind'] == 'mouth' and mouth_openness is not None
+                else math.sin(phase))
+    if abs(strength) < 1e-6:
         return tile
     width, height = tile.size
     x1, y1, x2, y2 = local['box']
     cx, cy = (x1 + x2) * width / 2000, (y1 + y2) * height / 2000
     rx, ry = (x2 - x1) * width / 2000, (y2 - y1) * height / 2000
-    strength = math.sin(phase)
 
     def source(x, y):
         nx, ny = (x - cx) / max(rx, 1), (y - cy) / max(ry, 1)
@@ -81,7 +85,7 @@ def _animate_local(tile, local, phase):
             # A small sideways tip, anchored near the base of the paw.
             return (x - strength * rx * .18 * (0.7 - ny * .3) * weight, y)
         # Stretch/compress existing mouth pixels; this is not synthesized speech.
-        return (x, y - strength * (y - cy) * .16 * weight)
+        return (x, y - strength * (y - cy) * .26 * weight)
 
     # Restrict work to the affected area, with one pixel of unchanged margin.
     left = max(0, math.floor(cx - 1.5 * rx) - 1)
@@ -126,7 +130,8 @@ def _match_sheet(sheet):
         '必须返回1至9每个编号各一次，不得编造分类或文案。'
         '为适合局部动画的格子可额外给出local字段，格式为'
         '{"kind":"paw或mouth","box":[左,上,右,下],"confidence":"high"}。'
-        '回应、愤怒、亲昵只标出一只完整可见的前爪；开心只标出清晰可见的嘴部。'
+        '每格优先标出清晰、完整可见的嘴部，供无声说话动画使用；'
+        '嘴部不清楚时，回应、愤怒、亲昵可标出一只完整可见的前爪。'
         'box为该格内部的坐标，左上角[0,0]、右下角[1000,1000]，仅框住目标部位。'
         '看不清、被遮挡、超出格子或不确定时local返回null，不要猜测。候选库：'
         + json.dumps(captions, ensure_ascii=False)
@@ -166,13 +171,13 @@ def _match_sheet(sheet):
     return matches
 
 
-def _frame(tile, caption, motion='none', phase=0, local=None, category=None):
+def _frame(tile, caption, motion='none', phase=0, local=None, category=None, mouth_openness=None):
     canvas = Image.new('RGB', (320, 320), 'white')
     zoom = 1 + .06 * (1 - math.cos(phase)) if motion == 'zoom' else 1
     # Cover the entire frame, including during motion; no contrasting square mat.
     side = round(340 * zoom)
     image = tile.resize((side, side), Image.Resampling.LANCZOS)
-    image = _animate_local(image, local, phase)
+    image = _animate_local(image, local, phase, mouth_openness)
     dx = round(6 * math.sin(phase * 3)) if motion == 'shake' else 0
     dy = -round(10 * abs(math.sin(phase))) if motion == 'bounce' else 0
     canvas.paste(image, ((320 - side) // 2 + dx, (320 - side) // 2 + dy))
@@ -206,6 +211,36 @@ def _frame(tile, caption, motion='none', phase=0, local=None, category=None):
     return canvas
 
 
+def _speech_envelope(caption):
+    """Approximate a speaking beat per CJK character or Latin/digit run.
+
+    Punctuation adds a pause, and the final rest makes looping less abrupt.
+    No audio or phoneme-level lip sync is implied.
+    """
+    beats = []
+    in_ascii_word = False
+    for char in caption:
+        category = unicodedata.category(char)
+        if category[0] in ('P', 'Z'):
+            if beats and beats[-1] != 'pause':
+                beats.append('pause')
+            in_ascii_word = False
+        elif char.isascii() and char.isalnum():
+            if not in_ascii_word:
+                beats.append('word')
+            in_ascii_word = True
+        elif category[0] in ('L', 'N'):
+            beats.append('word')
+            in_ascii_word = False
+    if not any(beat == 'word' for beat in beats):
+        return []
+    result = []
+    for beat in beats:
+        result.extend((0.0, 0.65, 1.0, 0.65, 0.15) if beat == 'word' else (0.0, 0.0))
+    result.extend((0.0, 0.0, 0.0))
+    return result
+
+
 def make_emoji(sheet_bytes):
     with Image.open(BytesIO(sheet_bytes)) as image:
         sheet = image.convert('RGB')
@@ -219,7 +254,10 @@ def make_emoji(sheet_bytes):
         tile.thumbnail((420, 420), Image.Resampling.LANCZOS)
         caption, motion, local, category = matches[i]
         png = BytesIO(); _frame(tile, caption, motion, category=category).save(png, 'PNG')
-        frames = [_frame(tile, caption, motion, 2*math.pi*j/24, local, category) for j in range(24)]
+        envelope = _speech_envelope(caption) if local and local['kind'] == 'mouth' else []
+        count = len(envelope) if envelope else 24
+        frames = [_frame(tile, caption, motion, 2 * math.pi * j / count, local, category,
+                         envelope[j] if envelope else None) for j in range(count)]
         gif = BytesIO(); frames[0].save(gif, 'GIF', save_all=True, append_images=frames[1:], duration=80, loop=0, disposal=2)
         items.append({'caption': caption, 'png': png.getvalue(), 'gif': gif.getvalue()})
     return items

@@ -128,3 +128,46 @@ def test_out_of_sample_but_existing_phrase_is_rejected(monkeypatch):
     monkeypatch.setattr(vision, 'vision_json', recognize)
     with pytest.raises(ValueError):
         emoji._match_sheet(Image.new('RGB', (300, 300), 'white'))
+
+
+@pytest.mark.parametrize(('caption', 'beats'), [
+    ('来啦！', 2), ('这就去办', 4), ('OK！', 1), ('好，来啦', 3),
+])
+def test_silent_speech_beats_follow_caption(caption, beats):
+    envelope = emoji._speech_envelope(caption)
+    assert envelope.count(1.0) == beats
+    assert envelope[:3] == [0.0, 0.65, 1.0]
+    assert envelope[-3:] == [0.0, 0.0, 0.0]
+
+
+def test_silent_speech_punctuation_pauses_and_empty_caption_falls_back():
+    assert len(emoji._speech_envelope('好，来')) == len(emoji._speech_envelope('好来')) + 2
+    assert emoji._speech_envelope('！？') == []
+
+
+def test_speech_mouth_allowed_for_all_emotions_and_fallback_preserved():
+    candidate = {'kind': 'mouth', 'box': [200, 200, 400, 400], 'confidence': 'high'}
+    assert all(emoji._validate_local(candidate, category) for category in emoji.LIBRARY)
+    assert emoji._validate_local({**candidate, 'confidence': 'low'}, '回应') is None
+    assert emoji._validate_local({'kind': 'paw', 'box': [200, 200, 400, 400],
+                                  'confidence': 'high'}, '回应')['kind'] == 'paw'
+
+
+def test_gif_generation_passes_text_driven_mouth_envelope(monkeypatch):
+    local = {'kind': 'mouth', 'box': [200, 200, 400, 400]}
+    monkeypatch.setattr(emoji, '_match_sheet', lambda sheet: [('来啦！', 'zoom', local, '回应')] * 9)
+    observed = []
+    def frame(tile, caption, motion='none', phase=0, local=None, category=None, mouth_openness=None):
+        if local:
+            observed.append(mouth_openness)
+        level = round((mouth_openness or 0) * 200)
+        return Image.new('RGB', (32, 32), (level, 0, 0))
+    monkeypatch.setattr(emoji, '_frame', frame)
+    source = BytesIO()
+    Image.new('RGB', (300, 300), 'white').save(source, 'JPEG')
+    items = emoji.make_emoji(source.getvalue())
+    envelope = emoji._speech_envelope('来啦！')
+    assert len(items) == 9
+    assert observed == envelope * 9
+    with Image.open(BytesIO(items[0]['gif'])) as gif:
+        assert gif.n_frames > 1
