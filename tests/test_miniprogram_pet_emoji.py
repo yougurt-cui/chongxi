@@ -1,5 +1,5 @@
 from io import BytesIO
-from PIL import Image
+from PIL import Image, ImageDraw
 import pytest
 from services import miniprogram_pet_emoji as emoji
 
@@ -15,7 +15,11 @@ def test_prompt_contains_nine_different_creative_actions():
 def test_nine_emoji_outputs_include_static_and_animated(monkeypatch):
     monkeypatch.setattr(emoji, '_match_sheet', lambda sheet: [('好耶', 'bounce')] * 9)
     source = BytesIO()
-    Image.new('RGB', (300, 300), 'orange').save(source, 'JPEG')
+    grid = Image.new('RGB', (300, 300), 'orange')
+    for y in range(0, 300, 100):
+        for x in range(0, 300, 100):
+            ImageDraw.Draw(grid).rectangle((x + 24, y + 20, x + 70, y + 76), fill='blue')
+    grid.save(source, 'JPEG')
     results = emoji.make_emoji(source.getvalue())
     assert len(results) == 9
     for item in results:

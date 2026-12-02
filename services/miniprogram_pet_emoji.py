@@ -83,20 +83,40 @@ def _match_sheet(sheet):
 
 
 def _frame(tile, caption, motion='none', phase=0):
-    canvas = Image.new('RGB', (320, 320), '#f5f2ef')
+    canvas = Image.new('RGB', (320, 320), 'white')
     zoom = 1 + .06 * (1 - math.cos(phase)) if motion == 'zoom' else 1
-    side = round(278 * zoom)
+    # Cover the entire frame, including during motion; no contrasting square mat.
+    side = round(340 * zoom)
     image = tile.resize((side, side), Image.Resampling.LANCZOS)
     dx = round(6 * math.sin(phase * 3)) if motion == 'shake' else 0
     dy = -round(10 * abs(math.sin(phase))) if motion == 'bounce' else 0
-    canvas.paste(image, ((320 - side) // 2 + dx, 2 + (278 - side) // 2 + dy))
+    canvas.paste(image, ((320 - side) // 2 + dx, (320 - side) // 2 + dy))
     draw = ImageDraw.Draw(canvas)
-    size = 38
+    if motion in ('bounce', 'shake'):
+        draw.line([(12, 32), (29, 42)], fill='#f58b65', width=4)
+        draw.line([(16, 54), (32, 57)], fill='#f58b65', width=4)
+        draw.line([(308, 32), (291, 42)], fill='#f58b65', width=4)
+        draw.line([(304, 54), (288, 57)], fill='#f58b65', width=4)
+    # Draw each glyph with a small alternating tilt and bounce to give even a
+    # plain fallback font a playful rhythm while preserving the original text.
+    size = 46
     font = _font(size)
-    while draw.textlength(caption, font=font) > 296 and size > 12:
+    while sum(draw.textlength(ch, font=font) for ch in caption) > 270 and size > 16:
         size -= 2
         font = _font(size)
-    draw.text((160, 292), caption, font=font, anchor='mm', fill='black', stroke_width=3, stroke_fill='white')
+    widths = [round(draw.textlength(ch, font=font)) for ch in caption]
+    x = (320 - sum(widths)) // 2
+    for index, (ch, width) in enumerate(zip(caption, widths)):
+        layer = Image.new('RGBA', (size * 3, size * 3), (0, 0, 0, 0))
+        pen = ImageDraw.Draw(layer)
+        center = (size * 3 // 2, size * 3 // 2)
+        pen.text(center, ch, font=font, anchor='mm', fill='black', stroke_width=5, stroke_fill='white')
+        pen.text(center, ch, font=font, anchor='mm', fill='black', stroke_width=1, stroke_fill='black')
+        layer = layer.rotate((-4, 3, -2, 4)[index % 4], Image.Resampling.BICUBIC)
+        cx = x + width // 2
+        cy = 282 + (-2, 1, -1, 2)[index % 4]
+        canvas.paste(layer, (cx - layer.width // 2, cy - layer.height // 2), layer)
+        x += width
     return canvas
 
 
@@ -111,7 +131,7 @@ def make_emoji(sheet_bytes):
         row, col = divmod(i, 3); w, h = sheet.size
         tile = sheet.crop((round(col*w/3), round(row*h/3), round((col+1)*w/3), round((row+1)*h/3)))
         caption, motion = matches[i]
-        png = BytesIO(); _frame(tile, caption).save(png, 'PNG')
+        png = BytesIO(); _frame(tile, caption, motion).save(png, 'PNG')
         frames = [_frame(tile, caption, motion, 2*math.pi*j/24) for j in range(24)]
         gif = BytesIO(); frames[0].save(gif, 'GIF', save_all=True, append_images=frames[1:], duration=80, loop=0, disposal=2)
         items.append({'caption': caption, 'png': png.getvalue(), 'gif': gif.getvalue()})
