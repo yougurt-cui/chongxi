@@ -143,3 +143,24 @@ def test_bold_caption_fits_without_covering_subject(monkeypatch, caption):
     text_top = 310 - text.height
     lower_pixels = np.asarray(result.crop((0, text_top, 320, 320))).reshape(-1, 4)
     assert not np.any(np.all(lower_pixels == [255, 0, 0, 255], axis=1))
+
+
+def test_play_cutout_keeps_props_bright_interiors_and_isolated_green_eye():
+    tile = Image.new('RGB', (100, 100), '#00ff00')
+    draw = ImageDraw.Draw(tile)
+    draw.rectangle((8, 15, 24, 94), outline='#b69671', width=3)  # Door jamb, separate from the pet.
+    draw.ellipse((33, 18, 76, 75), fill='#513e35')
+    draw.ellipse((44, 35, 48, 39), fill='#00ff00')
+    draw.rectangle((24, 72, 85, 97), fill='white')  # Blanket.
+    cutout = emoji._remove_play_backdrop(tile)
+    for point in [(9, 65), (46, 37), (67, 89)]:
+        assert cutout.getpixel(point)[3] == 255
+    assert cutout.getpixel((16, 45))[3] == 0  # Screen inside the frame.
+    assert cutout.getpixel((28, 40))[3] == 0
+    assert cutout.getpixel((0, 0))[3] == 0
+
+
+def test_play_with_unreliable_backdrop_preserves_original_scene():
+    tile = Image.new('RGB', (80, 80), 'white')
+    ImageDraw.Draw(tile).ellipse((28, 35, 50, 58), fill='#00ff00')
+    assert emoji._remove_play_backdrop(tile).tobytes() == tile.convert('RGBA').tobytes()

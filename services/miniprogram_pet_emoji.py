@@ -21,9 +21,9 @@ MARKER = '【宠物表情九宫格】'
 # These presets produce clean cutouts. The mini-program typesets captions locally.
 PLAY_SCENES = {
     'voice': ('听见拆零食袋，竖耳侧目，眼睛瞪圆', '挤进小纸箱，一只爪子霸气地搭在箱边'),
-    'ask': ('从门框边探头，看向画面右方，眯眼等迟到的朋友',),
-    'reply': ('裹在被子里刚醒，心虚地向画面左方偷瞄',),
-    'feed': ('两爪推着空饭碗，抬头可怜巴巴地讨饭', '已经吃饱，露出肚皮躺倒，嘴角粘着一粒粮'),
+    'ask': ('从原木色门框边探头，看向画面右方，眯眼等迟到的朋友',),
+    'reply': ('裹在蓝色被子里刚醒，心虚地向画面左方偷瞄',),
+    'feed': ('两爪推着暖黄色哑光陶瓷空饭碗，抬头可怜巴巴地讨饭', '已经吃饱，露出肚皮躺倒，嘴角粘着一粒粮'),
 }
 
 
@@ -32,7 +32,48 @@ def play_prompt(scenes):
               '正方形画布左右严格等分两格，左一格右一格，各自包含一只完整宠物和道具，彼此不接触。')
     return ('以参考照片为唯一宠物外貌依据，保持物种、毛色和花纹，真实毛发、夸张神态。'
             + layout + '场景依次为：' + '；'.join(scenes)
-            + '。各格背景均为纯白，主体和道具边缘留白，禁止文字、水印和分隔线。')
+            + '。用于绿幕抠图。全画布使用均匀明亮的纯绿色背景（RGB 0,255,0），不要阴影、渐变、地板或墙面。'
+            '宠物的天然毛色不变，仅画本格动作提到的道具，道具完整可辨、非绿色，主体及道具四周留足绿幕。'
+            '禁止文字、水印和分隔线。')
+
+
+def _remove_play_backdrop(tile):
+    """Remove the requested green screen while keeping all photographic props."""
+    image = tile.convert('RGBA')
+    rgb = np.asarray(image, dtype=np.int16)
+    red, green, blue = (rgb[:, :, channel] for channel in range(3))
+    excess = green - np.maximum(red, blue)
+    screen = (green >= 100) & (excess >= 38)
+    border = np.concatenate((screen[0], screen[-1], screen[:, 0], screen[:, -1]))
+    if border.mean() < 0.25:
+        # No reliable screen: a rectangular scene is preferable to losing the prop.
+        return image
+
+    # Pad so that disjoint stretches of screen on all four sides share a seed.
+    # An enclosed green iris or a detail inside a prop remains opaque.
+    fill = Image.fromarray(np.pad(screen, 1, constant_values=True).astype('uint8')).copy()
+    ImageDraw.floodfill(fill, (0, 0), 2)
+    # Frames and handles can enclose a patch of screen. Flood such holes only
+    # when a broad solid-green interior is present, leaving small eye details intact.
+    inner = Image.fromarray((np.asarray(fill)[1:-1, 1:-1] == 1).astype('uint8') * 255)
+    cols, rows = min(32, tile.width), min(32, tile.height)
+    solid = inner.resize((cols, rows), Image.Resampling.BOX).filter(ImageFilter.MinFilter(3))
+    for row, col in zip(*np.where(np.asarray(solid) == 255)):
+        seed = (1 + int((col + 0.5) * tile.width / cols), 1 + int((row + 0.5) * tile.height / rows))
+        if fill.getpixel(seed) == 1:
+            ImageDraw.floodfill(fill, seed, 2)
+    outside = np.asarray(fill)[1:-1, 1:-1] == 2
+    if outside.mean() > 0.995:
+        raise ValueError('未能识别绿幕中的宠物，请重新生成')
+    fringe = Image.fromarray(outside.astype('uint8') * 255).filter(ImageFilter.MaxFilter(3))
+    edge = (np.asarray(fringe) > 0) & ~outside & (excess > 0)
+    alpha = np.full(screen.shape, 255, dtype='uint8')
+    alpha[outside] = 0
+    alpha[edge] = 255 - np.clip(excess[edge] * 5, 0, 245)
+    rgba = np.array(image)
+    rgba[:, :, 1][edge] = np.maximum(red, blue)[edge]
+    rgba[:, :, 3] = alpha
+    return Image.fromarray(rgba)
 
 
 def play_cutouts(generated, count):
@@ -43,7 +84,7 @@ def play_cutouts(generated, count):
         right = round((index + 1) * sheet.width / count)
         tile = sheet.crop((left, 0, right, sheet.height))
         tile.thumbnail((640, 640), Image.Resampling.LANCZOS)
-        subject = _remove_background(tile)
+        subject = _remove_play_backdrop(tile)
         bounds = subject.getchannel('A').point(lambda a: 255 if a >= 55 else 0).getbbox()
         if not bounds:
             raise ValueError('无法识别宠物主体')
