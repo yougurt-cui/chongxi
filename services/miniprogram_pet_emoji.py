@@ -23,6 +23,9 @@ PLAY_SCENES = {
     'voice': ('听见拆零食袋，竖耳侧目，眼睛瞪圆', '挤进小纸箱，一只爪子霸气地搭在箱边'),
     'ask': ('从原木色门框边探头，看向画面右方，眯眼等迟到的朋友',),
     'reply': ('裹在蓝色被子里刚醒，心虚地向画面左方偷瞄',),
+    'taste': ('低头仔细嗅一小碟猫粮，表情专注，碟子选蓝色陶瓷', '眯眼舔嘴角，一只爪子按住已经吃空的蓝色小碟，露出心满意足的表情'),
+    'picky': ('凑近一小碟猫粮，犹豫地嗅闻，碟子选蓝色陶瓷', '头扭到一边，身体背对装满粮的蓝色小碟，眼神嫌弃'),
+    'decline': ('蜷在浅紫色软垫上，前爪紧紧抱住软垫，坚定地拒绝起身', '从橙色小毯里抬起一只爪子轻轻挥手，眼神友好而抱歉'),
     'feed': ('两爪推着暖黄色哑光陶瓷空饭碗，抬头可怜巴巴地讨饭', '已经吃饱，露出肚皮躺倒，嘴角粘着一粒粮'),
 }
 
@@ -43,9 +46,12 @@ def _remove_play_backdrop(tile):
     rgb = np.asarray(image, dtype=np.int16)
     red, green, blue = (rgb[:, :, channel] for channel in range(3))
     excess = green - np.maximum(red, blue)
-    screen = (green >= 100) & (excess >= 38)
+    # Shadows cast on a green screen can be dark but retain the screen's hue.
+    screen = (green >= 16) & (excess >= np.maximum(8, green // 5))
     border = np.concatenate((screen[0], screen[-1], screen[:, 0], screen[:, -1]))
-    if border.mean() < 0.25:
+    bright_key = (green >= 100) & (excess >= 38)
+    bright_border = np.concatenate((bright_key[0], bright_key[-1], bright_key[:, 0], bright_key[:, -1]))
+    if border.mean() < 0.25 or bright_border.mean() < 0.12:
         # No reliable screen: a rectangular scene is preferable to losing the prop.
         return image
 
@@ -56,7 +62,9 @@ def _remove_play_backdrop(tile):
     # Frames and handles can enclose a patch of screen. Flood such holes only
     # when a broad solid-green interior is present, leaving small eye details intact.
     inner = Image.fromarray((np.asarray(fill)[1:-1, 1:-1] == 1).astype('uint8') * 255)
-    cols, rows = min(32, tile.width), min(32, tile.height)
+    # Resolve the narrow gaps between a paw and a bowl without keying tiny eye details.
+    cell = max(3, round(max(tile.size) / 160))
+    cols, rows = max(1, tile.width // cell), max(1, tile.height // cell)
     solid = inner.resize((cols, rows), Image.Resampling.BOX).filter(ImageFilter.MinFilter(3))
     for row, col in zip(*np.where(np.asarray(solid) == 255)):
         seed = (1 + int((col + 0.5) * tile.width / cols), 1 + int((row + 0.5) * tile.height / rows))
@@ -65,7 +73,7 @@ def _remove_play_backdrop(tile):
     outside = np.asarray(fill)[1:-1, 1:-1] == 2
     if outside.mean() > 0.995:
         raise ValueError('未能识别绿幕中的宠物，请重新生成')
-    fringe = Image.fromarray(outside.astype('uint8') * 255).filter(ImageFilter.MaxFilter(3))
+    fringe = Image.fromarray(outside.astype('uint8') * 255).filter(ImageFilter.MaxFilter(5))
     edge = (np.asarray(fringe) > 0) & ~outside & (excess > 0)
     alpha = np.full(screen.shape, 255, dtype='uint8')
     alpha[outside] = 0

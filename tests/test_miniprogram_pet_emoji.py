@@ -164,3 +164,13 @@ def test_play_with_unreliable_backdrop_preserves_original_scene():
     tile = Image.new('RGB', (80, 80), 'white')
     ImageDraw.Draw(tile).ellipse((28, 35, 50, 58), fill='#00ff00')
     assert emoji._remove_play_backdrop(tile).tobytes() == tile.convert('RGBA').tobytes()
+
+
+def test_green_screen_shadow_next_to_cushion_is_transparent():
+    tile = Image.new('RGB', (120, 90), '#00ed00')
+    draw = ImageDraw.Draw(tile)
+    draw.ellipse((4, 47, 88, 78), fill=(8, 48, 4))
+    draw.ellipse((10, 25, 83, 66), fill=(141, 105, 183))
+    result = emoji._remove_play_backdrop(tile)
+    assert result.getpixel((44, 73))[3] == 0
+    assert result.getpixel((44, 43))[3] == 255

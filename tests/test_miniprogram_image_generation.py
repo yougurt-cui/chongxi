@@ -366,7 +366,7 @@ def test_felt_badge_uses_existing_prompt_preset(runtime):
     assert calls[0][1]['json']['model'] == service.BADGE_MODEL
 
 
-@pytest.mark.parametrize(('play', 'count'), [('voice', 2), ('ask', 1), ('reply', 1), ('feed', 2)])
+@pytest.mark.parametrize(('play', 'count'), [('voice', 2), ('ask', 1), ('reply', 1), ('feed', 2), ('taste', 2), ('picky', 2), ('decline', 2)])
 def test_emoji_play_presets_return_clean_cutouts_and_reuse_request(runtime, monkeypatch, play, count):
     client, _, jobs, _ = runtime
     def post(mode):
