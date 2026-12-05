@@ -385,7 +385,10 @@ def test_emoji_play_presets_return_clean_cutouts_and_reuse_request(runtime, monk
     item = client.get(URL + '/' + task['id'], headers={'Authorization': 'Bearer alice'}).json['item']
     assert item['status'] == 'succeeded'
     assert len(item['emoji_items']) == count
-    assert all(set(tile) == {'png_url'} for tile in item['emoji_items'])
+    assert all({'png_url', 'caption', 'caption_suggestions'} <= set(tile) for tile in item['emoji_items'])
+    if play in ('voice', 'ask', 'reply', 'decline'):
+        assert all(len(tile['caption_suggestions']) >= 12 for tile in item['emoji_items'])
+        assert all(tile['caption'] == tile['caption_suggestions'][0] for tile in item['emoji_items'])
 
 
 def test_caption_option_passes_to_worker_and_is_idempotent(runtime, monkeypatch):

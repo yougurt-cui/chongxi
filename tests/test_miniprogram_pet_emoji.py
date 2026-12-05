@@ -214,3 +214,17 @@ def test_play_action_mismatch_is_rejected(monkeypatch):
     monkeypatch.setitem(emoji.PAIRED_SCENES, 'voice', {'bad': ('道具', [('不存在', '动作', '场景')])})
     with pytest.raises(ValueError, match='不匹配'):
         emoji.choose_play_scenes('voice')
+
+
+def test_scene_caption_suggestions_follow_selected_pair(monkeypatch):
+    for play, configurations in emoji.PAIRED_SCENES.items():
+        for prop, entries in configurations.values():
+            monkeypatch.setattr(emoji.secrets, 'choice', lambda _, pair=(prop, entries): pair)
+            captions = emoji.play_caption_suggestions(play, emoji.choose_play_scenes(play))
+            assert len(captions) == 2
+            assert all(len(options) >= 12 for options in captions)
+            groups = emoji.DECLINE_BOX_CAPTIONS if play == 'decline' and prop == '棕色纸箱' else emoji.SCENE_CAPTIONS[prop]
+            assert all(options[:6] == groups[i] for i, options in enumerate(captions))
+            assert all(len(text) <= 16 for options in captions for text in options)
+    assert len(emoji.play_caption_suggestions('ask', emoji.choose_play_scenes('ask'))[0]) >= 12
+    assert len(emoji.play_caption_suggestions('reply', emoji.choose_play_scenes('reply'))[0]) >= 12

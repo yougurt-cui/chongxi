@@ -384,7 +384,9 @@ def create_task(user_id, image_file, prompt, request_id, style=None, play=None, 
             if style == 'cat-cultivator':
                 prompt = prompt.replace('{caption}', secrets.choice(CAT_CULTIVATOR_CAPTIONS))
             elif style == 'pet-attitude' and play:
-                prompt = pet_emoji.play_prompt(pet_emoji.choose_play_scenes(play, pair_scene) if pair_scene else pet_emoji.choose_play_scenes(play))
+                scenes = pet_emoji.choose_play_scenes(play, pair_scene) if pair_scene else pet_emoji.choose_play_scenes(play)
+                prompt = pet_emoji.play_prompt(scenes)
+                play_captions = pet_emoji.play_caption_suggestions(play, scenes)
             elif style == 'pet-attitude':
                 prompt = pet_emoji.build_prompt()
             row = dict(id=uuid.uuid4().hex, user_id=user_id, request_id=request_id,
@@ -394,6 +396,8 @@ def create_task(user_id, image_file, prompt, request_id, style=None, play=None, 
             with Image.open(BytesIO(original)) as source:
                 content_type = 'image/png' if source.format == 'PNG' else 'image/jpeg'
             row.update(_input_content=original, _input_type=content_type, has_input_image=True)
+            if play:
+                row['_play_captions'] = play_captions
             try:
                 _insert(row)
             except pymysql.IntegrityError:
@@ -475,7 +479,10 @@ def _run(row, content, config, play=None, with_caption=True):
                 image = FileStorage(stream=BytesIO(png), filename=f'play-{row["id"]}-{index}.png',
                                     content_type='image/png')
                 url = upload_moment_image(image, user_id=row['user_id'])['item']['url']
-                items.append({'png_url': url})
+                suggestions = row.get('_play_captions', [])
+                captions = suggestions[index] if index < len(suggestions) else []
+                items.append({'png_url': url, 'caption': captions[0] if captions else '',
+                              'caption_suggestions': captions})
             _update(row['id'], 'succeeded', image_url=items[0]['png_url'], emoji_items=items)
             return
         saved = upload_moment_image(FileStorage(stream=BytesIO(generated), filename=f"guzi-{row['id']}.jpg", content_type='image/jpeg'), user_id=row['user_id'])

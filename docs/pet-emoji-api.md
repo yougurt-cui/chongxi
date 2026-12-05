@@ -36,3 +36,5 @@
 `voice`、`decline`、`mischief` 从成组场景中随机选择情绪库动作，动作与场景一起写入任务提示词。同一 `request_id` 重试复用首次结果。`ask` 和 `reply` 分别生成一张，供双宠接话使用。旧玩法仍可调用。
 
 `voice`、`decline` 和 `mischief` 每次从完整的成组场景中选择，两张图使用相同道具。`ask` 与 `reply` 是独立任务，支持表单字段 `pair_scene` 指定共同场景，可取值见 `GET /prompts` 返回的 `emoji_chat_scenes`；不传时双方默认 `door`。前端需将发起任务的场景标识随接话卡片传给回应方，确保双方选择同一场景。切换场景请使用新 `request_id`。
+
+场景素材的 `emoji_items` 每项包含 `png_url`、默认台词 `caption` 和候选列表 `caption_suggestions`。四个主题的候选列表包含至少 12 条，前端可一次显示 6 条，再从其余候选中切换；用户编辑台词及合成图片由小程序完成，不需要重新生图。候选依据所选场景提供，不是对实际生成画面的视觉识别。旧 `feed`、`taste`、`picky` 玩法的候选列表为空。历史任务不补写候选字段。
