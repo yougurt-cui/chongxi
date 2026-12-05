@@ -485,11 +485,21 @@ def _run(row, content, config, play=None, with_caption=True):
                               'caption_suggestions': captions})
             _update(row['id'], 'succeeded', image_url=items[0]['png_url'], emoji_items=items)
             return
-        saved = upload_moment_image(FileStorage(stream=BytesIO(generated), filename=f"guzi-{row['id']}.jpg", content_type='image/jpeg'), user_id=row['user_id'])
         emoji_items = None
+        items = None
         if row['prompt'].startswith(pet_emoji.MARKER):
-            items = (pet_emoji.make_emoji(generated) if with_caption else
-                     pet_emoji.make_emoji(generated, with_caption=False))
+            for attempt in range(2):
+                try:
+                    items = (pet_emoji.make_emoji(generated) if with_caption else
+                             pet_emoji.make_emoji(generated, with_caption=False))
+                    break
+                except pet_emoji.GeneratedTextError:
+                    if attempt == 1:
+                        raise
+                    logger.info('Retrying emoji sheet with generated text: task=%s', row['id'])
+                    generated = generate_reference_image(content, row['prompt'], config)
+        saved = upload_moment_image(FileStorage(stream=BytesIO(generated), filename=f"guzi-{row['id']}.jpg", content_type='image/jpeg'), user_id=row['user_id'])
+        if items is not None:
             grid = FileStorage(stream=BytesIO(pet_emoji.make_grid(items)),
                                filename=f'emoji-grid-{row["id"]}.png', content_type='image/png')
             saved = upload_moment_image(grid, user_id=row['user_id'])

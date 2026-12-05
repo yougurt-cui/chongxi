@@ -553,6 +553,10 @@ def _font(size):
     return ImageFont.truetype(str(ROOT / 'assets/fonts/ZCOOLKuaiLe-Regular.ttf'), size)
 
 
+class GeneratedTextError(ValueError):
+    """The source image contains lettering that cannot be safely captioned."""
+
+
 def _match_sheet(sheet):
     """Match all nine panels in one vision request, validating every result."""
     from services.miniprogram_pet_image_service import vision_json
@@ -566,7 +570,9 @@ def _match_sheet(sheet):
     prompt = (
         '图片是严格的3×3九宫格，按从左到右、从上到下编号1到9。'
         '逐格观察实际动作和神态，从候选库为每格选择一个最匹配的分类及该分类中1至3条合适文案。'
-        '只返回JSON对象，格式为{"items":[{"index":1,"category":"分类","captions":["文案"]}]}，'
+        '逐格检查图片中是否出现任何可见文字、数字、字母或文字残片；不要把毛发、眼睛、胡须或装饰误认为文字。'
+        'text_present 必须是布尔值：有可见文字或文字残片为 true，没有为 false。'
+        '只返回JSON对象，格式为{"items":[{"index":1,"category":"分类","captions":["文案"],"text_present":false}]}，'
         '必须返回1至9每个编号各一次，不得编造分类或文案。'
         '候选库：'
         + json.dumps(captions, ensure_ascii=False)
@@ -587,6 +593,11 @@ def _match_sheet(sheet):
         index = entry.get('index')
         category = entry.get('category')
         choices = entry.get('captions')
+        text_present = entry.get('text_present')
+        if type(text_present) is not bool:
+            raise ValueError('表情文字检查格式错误')
+        if text_present:
+            raise GeneratedTextError('生图包含多余文字')
         if type(index) is not int or index not in range(1, 10) or index in by_index:
             raise ValueError('表情文案序号错误')
         if not isinstance(category, str) or category not in LIBRARY or not isinstance(choices, list):

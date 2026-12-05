@@ -457,3 +457,26 @@ def test_chat_pair_scene_validation_and_idempotency(runtime):
     assert post('box').json['item']['id'] == created.json['item']['id']
     assert post('toy').status_code == 400
     assert '棕色纸箱' in jobs[0][1][0]['prompt']
+
+
+
+@pytest.mark.parametrize('always_text', [False, True])
+def test_emoji_with_generated_text_retries_once(runtime, monkeypatch, always_text):
+    client, _, jobs, calls = runtime
+    attempts = []
+    def make_image(_):
+        attempts.append(True)
+        if always_text or len(attempts) == 1:
+            raise service.pet_emoji.GeneratedTextError('unexpected text')
+        return [dict(caption='好耶', png=photo()) for _ in range(9)]
+    monkeypatch.setattr(service.pet_emoji, 'make_emoji', make_image)
+    response = client.post(URL, headers={'Authorization': 'Bearer alice'}, data={
+        'image': (BytesIO(photo()), 'cat.png'), 'style': 'pet-attitude', 'request_id': 'n' * 16})
+    task_id = response.json['item']['id']
+    fn, args = jobs.pop()
+    fn(*args)
+    result = client.get(URL + '/' + task_id, headers={'Authorization': 'Bearer alice'}).json['item']
+    assert len(attempts) == 2 and len(calls) == 2
+    assert result['status'] == ('failed' if always_text else 'succeeded')
+    if always_text:
+        assert 'emoji_items' not in result

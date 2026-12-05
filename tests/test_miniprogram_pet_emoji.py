@@ -54,7 +54,7 @@ def test_single_vision_call_matches_each_panel(monkeypatch):
         choices = json.loads(prompt.split('候选库：', 1)[1])
         assert all(len(options) <= 12 for options in choices.values())
         chosen = choices['开心'][0]
-        return {'items': [{'index': i, 'category': '开心', 'captions': [chosen]}
+        return {'items': [{'index': i, 'category': '开心', 'captions': [chosen], 'text_present': False}
                           for i in range(9, 0, -1)]}, 'test'
     monkeypatch.setattr(vision, 'vision_json', recognize)
     matches = emoji._match_sheet(Image.new('RGB', (300, 300), 'white'))
@@ -107,7 +107,7 @@ def test_out_of_sample_but_existing_phrase_is_rejected(monkeypatch):
     def recognize(content, cfg, prompt, **kwargs):
         choices = json.loads(prompt.split('候选库：', 1)[1])
         other = next(x for x in emoji.LIBRARY['开心']['captions'] if x not in choices['开心'])
-        return {'items': [{'index': i, 'category': '开心', 'captions': [other]}
+        return {'items': [{'index': i, 'category': '开心', 'captions': [other], 'text_present': False}
                           for i in range(1, 10)]}, 'test'
     monkeypatch.setattr(vision, 'vision_json', recognize)
     with pytest.raises(ValueError):
@@ -266,3 +266,21 @@ def test_play_prompt_preserves_natural_connections_and_allows_occlusion():
     assert '可见部分连续连接' in prompt
     assert '允许道具遮挡身体' in prompt
     assert '不能将身体误画成背景或透明缺口' in prompt
+
+
+def test_generated_text_or_missing_check_is_rejected(monkeypatch):
+    from services import miniprogram_pet_image_service as vision
+    monkeypatch.setattr(emoji, 'get_qwen_config', lambda _: {'api_key': 'test'})
+    def recognize(content, cfg, prompt, **kwargs):
+        options = json.loads(prompt.split('候选库：', 1)[1])['开心']
+        items = [{'index': i, 'category': '开心', 'captions': [options[0]], 'text_present': i == 9}
+                 for i in range(1, 10)]
+        return {'items': items}, 'test'
+    monkeypatch.setattr(vision, 'vision_json', recognize)
+    with pytest.raises(emoji.GeneratedTextError):
+        emoji._match_sheet(Image.new('RGB', (300, 300), 'white'))
+
+
+def test_visual_directions_do_not_contain_quoted_dialogue():
+    assert all('‘' not in item['visual_direction'] and '’' not in item['visual_direction']
+               for item in emoji.LIBRARY.values())
