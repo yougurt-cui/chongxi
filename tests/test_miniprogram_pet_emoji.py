@@ -228,3 +228,8 @@ def test_scene_caption_suggestions_follow_selected_pair(monkeypatch):
             assert all(len(text) <= 16 for options in captions for text in options)
     assert len(emoji.play_caption_suggestions('ask', emoji.choose_play_scenes('ask'))[0]) >= 12
     assert len(emoji.play_caption_suggestions('reply', emoji.choose_play_scenes('reply'))[0]) >= 12
+
+
+def test_five_new_scenes_exist_and_match_intended_plays():
+    assert {'aloof', 'foodie', 'comfort', 'snore'} <= set(emoji.PAIRED_SCENES['voice'])
+    assert 'playful_mess' in emoji.PAIRED_SCENES['mischief']
