@@ -340,7 +340,9 @@ def _finish_badge(user_id, task_id):
         _slots.release()
 
 
-def create_task(user_id, image_file, prompt, request_id, style=None, play=None, with_caption=None):
+def create_task(user_id, image_file, prompt, request_id, style=None, play=None, with_caption=None, pair_scene=None):
+    if pair_scene is not None and (play not in ('ask', 'reply') or pair_scene not in pet_emoji.CHAT_SCENES):
+        raise ValueError('未知双宠接话场景')
     if with_caption is not None:
         if style != 'pet-attitude' or play is not None:
             raise ValueError('with_caption 仅适用于随机九宫格表情')
@@ -366,6 +368,8 @@ def create_task(user_id, image_file, prompt, request_id, style=None, play=None, 
     digest = hashlib.sha256(content + b'\0' + prompt.encode('utf-8')).hexdigest()
     if style:
         digest = hashlib.sha256(('badge:' + style + ':' + digest).encode()).hexdigest()
+    if pair_scene and pair_scene != 'door':
+        digest = hashlib.sha256(('pair-scene:' + pair_scene + ':' + digest).encode()).hexdigest()
     if not use_caption:
         digest = hashlib.sha256(('without-caption:' + digest).encode()).hexdigest()
     row = _find(user_id, request_id=request_id)
@@ -380,7 +384,7 @@ def create_task(user_id, image_file, prompt, request_id, style=None, play=None, 
             if style == 'cat-cultivator':
                 prompt = prompt.replace('{caption}', secrets.choice(CAT_CULTIVATOR_CAPTIONS))
             elif style == 'pet-attitude' and play:
-                prompt = pet_emoji.play_prompt(pet_emoji.choose_play_scenes(play))
+                prompt = pet_emoji.play_prompt(pet_emoji.choose_play_scenes(play, pair_scene) if pair_scene else pet_emoji.choose_play_scenes(play))
             elif style == 'pet-attitude':
                 prompt = pet_emoji.build_prompt()
             row = dict(id=uuid.uuid4().hex, user_id=user_id, request_id=request_id,

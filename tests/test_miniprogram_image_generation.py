@@ -435,3 +435,22 @@ def test_play_selects_actions_only_when_creating_task(runtime, monkeypatch):
     assert choices == ['mischief']
     assert '第一张动作' in jobs[0][1][0]['prompt']
     assert '第二张动作' in jobs[0][1][0]['prompt']
+
+
+
+def test_chat_pair_scene_validation_and_idempotency(runtime):
+    client, _, jobs, _ = runtime
+    def post(scene, play='ask'):
+        data = {'image': (BytesIO(photo()), 'pet.png'), 'style': 'pet-attitude',
+                'play': play, 'request_id': 'h' * 16}
+        if scene is not None:
+            data['pair_scene'] = scene
+        return client.post(URL, headers={'Authorization': 'Bearer alice'}, data=data)
+    assert post('bad').status_code == 400
+    assert post('box', 'voice').status_code == 400
+    assert 'box' in client.get(URL + '/prompts').json['emoji_chat_scenes']
+    created = post('box')
+    assert created.status_code == 202
+    assert post('box').json['item']['id'] == created.json['item']['id']
+    assert post('toy').status_code == 400
+    assert '棕色纸箱' in jobs[0][1][0]['prompt']

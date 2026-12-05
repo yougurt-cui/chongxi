@@ -191,24 +191,26 @@ def test_without_captions_skips_vision_and_returns_transparent_images(monkeypatc
         assert grid.size == (960, 960) and grid.getpixel((0, 0))[3] == 0
 
 
-def test_play_actions_reference_existing_library_and_match_scene_count(monkeypatch):
-    for play, groups in emoji.PLAY_ACTIONS.items():
-        assert len(groups) == len(emoji.PLAY_SCENES[play])
-        for index, options in enumerate(groups):
-            assert len(options) >= 3
-            for option in options:
-                monkeypatch.setattr(emoji.secrets, 'choice', lambda _, selected=option: selected)
-                # Select the same option for every group only when checking this group.
-                emotion, action, context = option
+def test_paired_scenes_have_shared_props_and_valid_actions(monkeypatch):
+    for play, configurations in emoji.PAIRED_SCENES.items():
+        assert len(configurations) >= 4
+        for prop, entries in configurations.values():
+            monkeypatch.setattr(emoji.secrets, 'choice', lambda _, pair=(prop, entries): pair)
+            scenes = emoji.choose_play_scenes(play)
+            assert len(scenes) == 2
+            assert all(prop in scene for scene in scenes)
+            for emotion, action, _ in entries:
                 assert action in emoji.LIBRARY[emotion]['actions']
-                assert context
-        monkeypatch.setattr(emoji.secrets, 'choice', lambda options: options[-1])
-        scenes = emoji.choose_play_scenes(play)
-        assert len(scenes) == len(groups)
-        assert all(group[-1][1] in scene for group, scene in zip(groups, scenes))
+
+
+def test_chat_scenes_share_props_across_tasks():
+    for key, (prop, _, _) in emoji.CHAT_SCENES.items():
+        assert prop in emoji.choose_play_scenes('ask', key)[0]
+        assert prop in emoji.choose_play_scenes('reply', key)[0]
+    assert emoji.choose_play_scenes('ask') == emoji.choose_play_scenes('ask', 'door')
 
 
 def test_play_action_mismatch_is_rejected(monkeypatch):
-    monkeypatch.setitem(emoji.PLAY_ACTIONS, 'voice', [[('不存在', '动作', '场景')]])
+    monkeypatch.setitem(emoji.PAIRED_SCENES, 'voice', {'bad': ('道具', [('不存在', '动作', '场景')])})
     with pytest.raises(ValueError, match='不匹配'):
         emoji.choose_play_scenes('voice')

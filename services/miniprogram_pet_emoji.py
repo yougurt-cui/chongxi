@@ -31,39 +31,54 @@ PLAY_SCENES = {
 }
 
 
-# Scene-specific action references into the shared emotion library. Each entry
-# couples an action with a setting so props and pose remain compatible.
-PLAY_ACTIONS = {
-    'voice': (
-        [('围观', '侧身竖耳', '听到零食袋的声音，'), ('疑惑', '大幅歪头', '像听懂主人说话一样，'), ('回应', '挥爪打招呼', '面对镜头像在与主人说话，')],
-        [('得意', '挺胸昂头', '仿佛在自信发表意见，'), ('回应', '举爪敬礼', '像认真回答主人，'), ('开心', '眯眼欢呼', '像在兴奋地讲故事，')],
-    ),
-    'ask': (
-        [('围观', '纸箱后探头', '朝画面右侧看，像在向朋友发起提问，'), ('疑惑', '大幅歪头', '朝画面右侧看，像在等待朋友回答，'), ('回应', '挥爪打招呼', '朝画面右侧看，像在呼唤朋友，')],
-    ),
-    'reply': (
-        [('尴尬', '侧眼偷看', '朝画面左侧看，像心虚地回应朋友，'), ('回应', '举爪敬礼', '朝画面左侧看，像认真回复朋友，'), ('开心', '眯眼欢呼', '朝画面左侧看，像开心回应朋友，')],
-    ),
-    'decline': (
-        [('傲娇', '抬高下巴侧视', '面对镜头，态度坚定地婉拒，'), ('嫌弃', '单爪捂脸', '面对镜头，露出不想答应的神态，'), ('疲惫', '四脚朝天躺平', '表示今天只想休息，')],
-        [('回应', '挥爪打招呼', '像友好地挥手婉拒，'), ('尴尬', '捂脸缩头', '像不好意思拒绝，'), ('委屈', '双爪合拢可怜巴巴', '像抱歉地请求谅解，')],
-    ),
-    'mischief': (
-        [('尴尬', '侧眼偷看', '面对一个被打翻的橙色花盆和散落的泥土，心虚地，'), ('委屈', '泪眼低头', '面对散落的纸团，像在假装无辜，'), ('尴尬', '捂脸缩头', '面对被扯乱的白色纸巾，'),],
-        [('得意', '挺胸昂头', '站在一堆散落的纸团旁，'), ('开心', '跳跃挥爪', '站在一个被打翻的橙色花盆旁，'), ('围观', '纸箱后探头', '在散落的白色纸巾旁偷偷观察，')],
-    ),
+# Each entry is a complete scene. Both panels use the same named prop.
+PAIRED_SCENES = {
+    'voice': {
+        'snack': ('红色零食袋', [('围观', '侧身竖耳', '盯着红色零食袋'), ('开心', '眯眼欢呼', '守在红色零食袋旁')]),
+        'box': ('棕色纸箱', [('疑惑', '大幅歪头', '看着棕色纸箱'), ('得意', '挺胸昂头', '坐在棕色纸箱中')]),
+        'toy': ('橙色毛绒玩具', [('回应', '挥爪打招呼', '面对橙色毛绒玩具'), ('开心', '眯眼欢呼', '抱着橙色毛绒玩具')]),
+        'bowl': ('蓝色饭碗', [('围观', '侧身竖耳', '守在蓝色饭碗旁'), ('回应', '举爪敬礼', '坐在蓝色饭碗旁')]),
+    },
+    'decline': {
+        'cushion': ('紫色软垫', [('傲娇', '抬高下巴侧视', '坐在紫色软垫上不愿起身'), ('回应', '挥爪打招呼', '坐在紫色软垫旁友好地婉拒')]),
+        'blanket': ('橙色小毯', [('疲惫', '四脚朝天躺平', '躺在橙色小毯上休息'), ('尴尬', '捂脸缩头', '裹在橙色小毯里不好意思地拒绝')]),
+        'bed': ('蓝色宠物床', [('嫌弃', '单爪捂脸', '躺在蓝色宠物床上不想出门'), ('委屈', '双爪合拢可怜巴巴', '坐在蓝色宠物床旁请求谅解')]),
+        'box': ('棕色纸箱', [('傲娇', '抬高下巴侧视', '坐在棕色纸箱里不肯出来'), ('回应', '挥爪打招呼', '从棕色纸箱中友好地挥爪婉拒')]),
+    },
+    'mischief': {
+        'flowerpot': ('橙色花盆', [('尴尬', '侧眼偷看', '面对打翻的橙色花盆和散落泥土'), ('得意', '挺胸昂头', '站在打翻的橙色花盆旁')]),
+        'tissue': ('白色纸巾', [('尴尬', '捂脸缩头', '面对扯乱的白色纸巾'), ('开心', '眯眼欢呼', '坐在扯乱的白色纸巾旁')]),
+        'paper': ('白色纸团', [('委屈', '泪眼低头', '面对散落的白色纸团'), ('得意', '挺胸昂头', '站在散落的白色纸团旁')]),
+        'pillow': ('紫色抱枕', [('尴尬', '侧眼偷看', '面对破开的紫色抱枕和散落棉絮'), ('开心', '眯眼欢呼', '坐在破开的紫色抱枕和散落棉絮旁')]),
+        'yarn': ('橙色毛线球', [('尴尬', '捂脸缩头', '面对散开的橙色毛线球'), ('得意', '挺胸昂头', '坐在散开的橙色毛线球旁')]),
+    },
+}
+
+# Ask and reply are separate tasks on different devices. A shared scene key
+# makes the prop reproducible without relying on random state across tasks.
+CHAT_SCENES = {
+    'door': ('原木色门框', ('围观', '侧身竖耳'), ('尴尬', '侧眼偷看')),
+    'box': ('棕色纸箱', ('疑惑', '大幅歪头'), ('回应', '举爪敬礼')),
+    'toy': ('橙色毛绒玩具', ('回应', '挥爪打招呼'), ('开心', '眯眼欢呼')),
+    'cushion': ('紫色软垫', ('疑惑', '大幅歪头'), ('回应', '挥爪打招呼')),
 }
 
 
-def choose_play_scenes(play):
-    if play not in PLAY_ACTIONS:
+def choose_play_scenes(play, pair_scene=None):
+    if play in ('ask', 'reply'):
+        prop, ask_action, reply_action = CHAT_SCENES[pair_scene or 'door']
+        emotion, action = ask_action if play == 'ask' else reply_action
+        direction = '右' if play == 'ask' else '左'
+        entries = [(emotion, action, f'靠近{prop}，朝画面{direction}侧看')]
+    elif play in PAIRED_SCENES:
+        _, entries = secrets.choice(list(PAIRED_SCENES[play].values()))
+    else:
         return PLAY_SCENES[play]
     scenes = []
-    for options in PLAY_ACTIONS[play]:
-        emotion, action, context = secrets.choice(options)
+    for emotion, action, context in entries:
         if emotion not in LIBRARY or action not in LIBRARY[emotion].get('actions', []):
             raise ValueError('玩法动作与情绪库不匹配')
-        scenes.append(f'{context}{action}，表现{emotion}的神态')
+        scenes.append(f'{context}，{action}，表现{emotion}的神态')
     return tuple(scenes)
 
 
