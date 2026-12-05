@@ -233,3 +233,15 @@ def test_scene_caption_suggestions_follow_selected_pair(monkeypatch):
 def test_five_new_scenes_exist_and_match_intended_plays():
     assert {'aloof', 'foodie', 'comfort', 'snore'} <= set(emoji.PAIRED_SCENES['voice'])
     assert 'playful_mess' in emoji.PAIRED_SCENES['mischief']
+
+
+def test_each_panel_has_one_key_action_and_flexible_expression(monkeypatch):
+    for play, configurations in emoji.PAIRED_SCENES.items():
+        for prop, entries in configurations.values():
+            monkeypatch.setattr(emoji.secrets, 'choice', lambda _, pair=(prop, entries): pair)
+            scenes = emoji.choose_play_scenes(play)
+            for scene, (_, action, _) in zip(scenes, entries):
+                assert scene.count('关键动作：') == 1
+                assert f'关键动作：{action}' in scene
+            prompt = emoji.play_prompt(scenes)
+            assert '眼神、耳朵、嘴部和其他肢体可自由变化' in prompt
