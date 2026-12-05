@@ -386,3 +386,33 @@ def test_emoji_play_presets_return_clean_cutouts_and_reuse_request(runtime, monk
     assert item['status'] == 'succeeded'
     assert len(item['emoji_items']) == count
     assert all(set(tile) == {'png_url'} for tile in item['emoji_items'])
+
+
+def test_caption_option_passes_to_worker_and_is_idempotent(runtime, monkeypatch):
+    client, _, jobs, _ = runtime
+    def post(option, style='pet-attitude', play=None):
+        data = {'image': (BytesIO(photo()), 'cat.png'), 'style': style, 'request_id': 'v' * 16}
+        if option is not None:
+            data['with_caption'] = option
+        if play:
+            data['play'] = play
+        return client.post(URL, headers={'Authorization': 'Bearer alice'}, data=data)
+    assert post('bad').status_code == 400
+    assert post('false', style='lucky-cat').status_code == 400
+    assert post('false', play='voice').status_code == 400
+    created = post('false')
+    assert created.status_code == 202
+    assert post('false').json['item']['id'] == created.json['item']['id']
+    assert post('true').status_code == 400
+    assert post(None).status_code == 400
+    seen = []
+    def make_image(_, with_caption=True):
+        seen.append(with_caption)
+        return [dict(caption='', png=photo()) for _ in range(9)]
+    monkeypatch.setattr(service.pet_emoji, 'make_emoji', make_image)
+    fn, args = jobs.pop()
+    fn(*args)
+    result = client.get(URL + '/' + created.json['item']['id'], headers={'Authorization': 'Bearer alice'}).json['item']
+    assert result['status'] == 'succeeded' and seen == [False]
+    assert len(result['emoji_items']) == 9
+    assert all(item['caption'] == '' and item['png_url'] == item['gif_url'] for item in result['emoji_items'])

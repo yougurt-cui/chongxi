@@ -254,6 +254,11 @@ def _frame(tile, caption):
     if not bbox:
         raise ValueError('无法识别宠物主体')
     subject = subject.crop(bbox)
+    if caption is None:
+        subject.thumbnail((288, 288), Image.Resampling.LANCZOS)
+        canvas = Image.new('RGBA', (320, 320), (0, 0, 0, 0))
+        canvas.alpha_composite(subject, ((320 - subject.width) // 2, (320 - subject.height) // 2))
+        return canvas
     text = _caption_image(caption)
     text_top = 310 - text.height
     # Scale the actual foreground to fit above the caption, keeping even a low
@@ -269,12 +274,12 @@ def _frame(tile, caption):
     return canvas
 
 
-def make_emoji(sheet_bytes):
+def make_emoji(sheet_bytes, with_caption=True):
     with Image.open(BytesIO(sheet_bytes)) as image:
         sheet = image.convert('RGB')
     if min(sheet.size) < 96 or max(sheet.size) / min(sheet.size) > 1.1:
         raise ValueError('表情九宫格尺寸异常')
-    matches = _match_sheet(sheet)
+    matches = _match_sheet(sheet) if with_caption else [(None, None)] * 9
     items = []
     for i in range(9):
         row, col = divmod(i, 3)
@@ -284,7 +289,7 @@ def make_emoji(sheet_bytes):
         caption, _category = matches[i]
         png = BytesIO()
         _frame(tile, caption).save(png, 'PNG')
-        items.append({'caption': caption, 'png': png.getvalue()})
+        items.append({'caption': caption or '', 'png': png.getvalue()})
     return items
 
 

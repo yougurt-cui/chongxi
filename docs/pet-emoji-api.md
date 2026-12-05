@@ -6,6 +6,8 @@
 {"caption":"好耶","png_url":"/api/miniprogram/moment-images/...","gif_url":"/api/miniprogram/moment-images/..."}
 ```
 
+随机九宫格创建请求可使用 multipart 表单字段 `with_caption` 控制文字：`true` 为带文字（默认值，省略时与旧版一致），`false` 为无文字。无文字模式返回的九张 PNG 和九宫格预览均不含文字，`emoji_items[].caption` 为空字符串，并跳过文案视觉识别。同一 `request_id` 重试时文字选项必须一致；切换选项请使用新的 `request_id`。该字段只适用于 `style=pet-attitude` 且不传 `play` 的随机九宫格。
+
 每项 `png_url` 为透明背景的静态 PNG。为兼容仍读取 `gif_url` 的旧客户端，`gif_url` 与 `png_url` 指向同一张 PNG，内容类型是 `image/png`，不再生成或上传 GIF。原始生图 JPEG 仍按原上传流程保存。历史任务及其返回地址不受影响。
 
 每个任务仍执行一次生图和一次九宫格文案视觉识别；九张图通过本地 U²-Net 小型模型逐张抠图。模型文件和 Apache 2.0 许可位于 `services/assets/models/`，使用 `onnxruntime` CPU 推理，无需额外外部抠图服务。抠图质量取决于主体和背景，毛发细节可能有误差。文字统一使用随项目提供的站酷快乐体，采用粗黑手绘感字形、白色粗描边、轻微阴影和错落倾斜；主体会按文字尺寸调整，留出独立文字区域，避免遮挡五官。

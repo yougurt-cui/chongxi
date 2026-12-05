@@ -340,7 +340,13 @@ def _finish_badge(user_id, task_id):
         _slots.release()
 
 
-def create_task(user_id, image_file, prompt, request_id, style=None, play=None):
+def create_task(user_id, image_file, prompt, request_id, style=None, play=None, with_caption=None):
+    if with_caption is not None:
+        if style != 'pet-attitude' or play is not None:
+            raise ValueError('with_caption 仅适用于随机九宫格表情')
+        if with_caption not in ('true', 'false'):
+            raise ValueError('with_caption 必须为 true 或 false')
+    use_caption = with_caption != 'false'
     if play is not None and (style != 'pet-attitude' or play not in pet_emoji.PLAY_SCENES):
         raise ValueError('未知表情玩法')
     if style is not None:
@@ -360,6 +366,8 @@ def create_task(user_id, image_file, prompt, request_id, style=None, play=None):
     digest = hashlib.sha256(content + b'\0' + prompt.encode('utf-8')).hexdigest()
     if style:
         digest = hashlib.sha256(('badge:' + style + ':' + digest).encode()).hexdigest()
+    if not use_caption:
+        digest = hashlib.sha256(('without-caption:' + digest).encode()).hexdigest()
     row = _find(user_id, request_id=request_id)
     if row:
         if row['input_hash'] != digest:
@@ -393,7 +401,7 @@ def create_task(user_id, image_file, prompt, request_id, style=None, play=None):
             row.pop('_input_content', None)
             row.pop('_input_type', None)
         try:
-            _executor.submit(_run, row, content, config, play)
+            _executor.submit(_run, row, content, config, play, use_caption)
         except Exception:
             _update(row['id'], 'failed', error='任务启动失败，请重试')
             raise
@@ -450,7 +458,7 @@ def generate_reference_image(content, prompt, config):
     return output.getvalue()
 
 
-def _run(row, content, config, play=None):
+def _run(row, content, config, play=None, with_caption=True):
     try:
         _update(row['id'], 'generating')
         generated = generate_reference_image(content, row['prompt'], config)
@@ -467,7 +475,8 @@ def _run(row, content, config, play=None):
         saved = upload_moment_image(FileStorage(stream=BytesIO(generated), filename=f"guzi-{row['id']}.jpg", content_type='image/jpeg'), user_id=row['user_id'])
         emoji_items = None
         if row['prompt'].startswith(pet_emoji.MARKER):
-            items = pet_emoji.make_emoji(generated)
+            items = (pet_emoji.make_emoji(generated) if with_caption else
+                     pet_emoji.make_emoji(generated, with_caption=False))
             grid = FileStorage(stream=BytesIO(pet_emoji.make_grid(items)),
                                filename=f'emoji-grid-{row["id"]}.png', content_type='image/png')
             saved = upload_moment_image(grid, user_id=row['user_id'])

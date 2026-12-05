@@ -41,7 +41,7 @@ def create_image_generation():
     def create(user_id):
         if request.content_length and request.content_length > service.MAX_BYTES + 64 * 1024:
             raise ValueError('图片不能超过 10MB')
-        return service.create_task(user_id, request.files.get('image'), request.form.get('prompt'), request.form.get('request_id'), request.form.get('style'), request.form.get('play'))
+        return service.create_task(user_id, request.files.get('image'), request.form.get('prompt'), request.form.get('request_id'), request.form.get('style'), request.form.get('play'), request.form.get('with_caption'))
     return _respond(create, 202)
 
 

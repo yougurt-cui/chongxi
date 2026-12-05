@@ -171,3 +171,21 @@ def test_green_screen_shadow_next_to_cushion_is_transparent():
     result = emoji._remove_play_backdrop(tile)
     assert result.getpixel((44, 73))[3] == 0
     assert result.getpixel((44, 43))[3] == 255
+
+
+def test_without_captions_skips_vision_and_returns_transparent_images(monkeypatch):
+    monkeypatch.setattr(emoji, '_match_sheet', lambda _: pytest.fail('caption recognition must be skipped'))
+    monkeypatch.setattr(emoji, '_caption_image', lambda _: pytest.fail('text must not be rendered'))
+    subject = Image.new('RGBA', (100, 80), (200, 30, 10, 255))
+    monkeypatch.setattr(emoji, '_remove_background', lambda _: subject.copy())
+    source = BytesIO()
+    Image.new('RGB', (300, 300), 'white').save(source, 'JPEG')
+    items = emoji.make_emoji(source.getvalue(), with_caption=False)
+    assert len(items) == 9
+    for item in items:
+        assert item['caption'] == ''
+        with Image.open(BytesIO(item['png'])) as image:
+            assert image.size == (320, 320) and image.getpixel((0, 0))[3] == 0
+            assert image.getpixel((160, 160)) == (200, 30, 10, 255)
+    with Image.open(BytesIO(emoji.make_grid(items))) as grid:
+        assert grid.size == (960, 960) and grid.getpixel((0, 0))[3] == 0
