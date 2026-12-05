@@ -379,7 +379,9 @@ def create_task(user_id, image_file, prompt, request_id, style=None, play=None, 
         if row is None:
             if style == 'cat-cultivator':
                 prompt = prompt.replace('{caption}', secrets.choice(CAT_CULTIVATOR_CAPTIONS))
-            elif style == 'pet-attitude' and not play:
+            elif style == 'pet-attitude' and play:
+                prompt = pet_emoji.play_prompt(pet_emoji.choose_play_scenes(play))
+            elif style == 'pet-attitude':
                 prompt = pet_emoji.build_prompt()
             row = dict(id=uuid.uuid4().hex, user_id=user_id, request_id=request_id,
                        input_hash=digest, prompt=prompt, model=config['model'], status='pending')

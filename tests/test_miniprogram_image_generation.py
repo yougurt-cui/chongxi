@@ -416,3 +416,22 @@ def test_caption_option_passes_to_worker_and_is_idempotent(runtime, monkeypatch)
     assert result['status'] == 'succeeded' and seen == [False]
     assert len(result['emoji_items']) == 9
     assert all(item['caption'] == '' and item['png_url'] == item['gif_url'] for item in result['emoji_items'])
+
+
+def test_play_selects_actions_only_when_creating_task(runtime, monkeypatch):
+    client, _, jobs, _ = runtime
+    choices = []
+    def select(play):
+        choices.append(play)
+        return ('第一张动作', '第二张动作')
+    monkeypatch.setattr(service.pet_emoji, 'choose_play_scenes', select)
+    def post():
+        return client.post(URL, headers={'Authorization': 'Bearer alice'}, data={
+            'image': (BytesIO(photo()), 'pet.png'), 'style': 'pet-attitude',
+            'play': 'mischief', 'request_id': 'm' * 16})
+    result = post()
+    assert result.status_code == 202
+    assert post().json['item']['id'] == result.json['item']['id']
+    assert choices == ['mischief']
+    assert '第一张动作' in jobs[0][1][0]['prompt']
+    assert '第二张动作' in jobs[0][1][0]['prompt']
