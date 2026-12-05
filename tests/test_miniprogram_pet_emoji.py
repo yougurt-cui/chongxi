@@ -259,3 +259,10 @@ def test_curated_scenes_are_paired_and_reference_matching_caption_sets():
                 assert prop in context
             assert all(len(lines) == 6 and all(len(line) <= 16 for line in lines)
                        for lines in emoji.SCENE_CAPTIONS[prop])
+
+
+def test_play_prompt_preserves_natural_connections_and_allows_occlusion():
+    prompt = emoji.play_prompt(('从门框后探头', '在门框后侧看'))
+    assert '可见部分连续连接' in prompt
+    assert '允许道具遮挡身体' in prompt
+    assert '不能将身体误画成背景或透明缺口' in prompt
