@@ -490,13 +490,12 @@ def _run(row, content, config, play=None, with_caption=True):
         if row['prompt'].startswith(pet_emoji.MARKER):
             for attempt in range(2):
                 try:
-                    items = (pet_emoji.make_emoji(generated) if with_caption else
-                             pet_emoji.make_emoji(generated, with_caption=False))
+                    items = pet_emoji.make_emoji(generated, with_caption=with_caption, reference_bytes=content)
                     break
-                except pet_emoji.GeneratedTextError:
+                except (pet_emoji.GeneratedTextError, pet_emoji.GeneratedIdentityError):
                     if attempt == 1:
                         raise
-                    logger.info('Retrying emoji sheet with generated text: task=%s', row['id'])
+                    logger.info('Retrying emoji sheet after quality check: task=%s', row['id'])
                     generated = generate_reference_image(content, row['prompt'], config)
         saved = upload_moment_image(FileStorage(stream=BytesIO(generated), filename=f"guzi-{row['id']}.jpg", content_type='image/jpeg'), user_id=row['user_id'])
         if items is not None:

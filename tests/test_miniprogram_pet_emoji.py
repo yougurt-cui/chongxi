@@ -11,9 +11,9 @@ def test_prompt_contains_nine_different_creative_actions():
     assert prompt.startswith(emoji.MARKER)
     assert '{{creative_items}}' not in prompt
     assert all(f'{number}.' in prompt for number in range(1, 10))
-    assert '禁止任何文字' in prompt
-    assert '漫画式夸张表演' in prompt
-    assert '每格必须同时出现醒目的面部夸张和大幅肢体动作' in prompt
+    assert '绝对不要出现文字' in prompt
+    assert '身份一致性优先' in prompt
+    assert '不要改变头身比例' in prompt
     assert prompt.count('表情和构图：') == 9
     assert all(item.get('visual_direction') for item in emoji.LIBRARY.values())
 
@@ -284,3 +284,40 @@ def test_generated_text_or_missing_check_is_rejected(monkeypatch):
 def test_visual_directions_do_not_contain_quoted_dialogue():
     assert all('‘' not in item['visual_direction'] and '’' not in item['visual_direction']
                for item in emoji.LIBRARY.values())
+
+
+@pytest.mark.parametrize(('failure', 'exception'), [
+    ('text_present', emoji.GeneratedTextError),
+    ('identity_mismatch', emoji.GeneratedIdentityError),
+    ('missing', ValueError),
+])
+def test_reference_and_text_check_rejects_invalid_sheet(monkeypatch, failure, exception):
+    from services import miniprogram_pet_image_service as vision
+    monkeypatch.setattr(emoji, 'get_qwen_config', lambda _: {'api_key': 'test'})
+    def inspect(content, cfg, prompt, **kwargs):
+        items = [{'index': i, 'text_present': False, 'identity_mismatch': False} for i in range(1, 4)]
+        if failure == 'missing':
+            del items[0]['identity_mismatch']
+        else:
+            items[0][failure] = True
+        return {'items': items}, 'test'
+    monkeypatch.setattr(vision, 'vision_json', inspect)
+    original = BytesIO()
+    Image.new('RGB', (120, 120), 'orange').save(original, 'JPEG')
+    with pytest.raises(exception):
+        emoji._check_reference_and_text(Image.new('RGB', (300, 300), 'white'), original.getvalue())
+
+
+def test_reference_and_text_check_inspects_three_rows(monkeypatch):
+    from services import miniprogram_pet_image_service as vision
+    monkeypatch.setattr(emoji, 'get_qwen_config', lambda _: {'api_key': 'test'})
+    calls = []
+    def inspect(content, cfg, prompt, **kwargs):
+        calls.append(content)
+        return {'items': [{'index': i, 'text_present': False, 'identity_mismatch': False}
+                          for i in range(1, 4)]}, 'test'
+    monkeypatch.setattr(vision, 'vision_json', inspect)
+    original = BytesIO()
+    Image.new('RGB', (120, 120), 'orange').save(original, 'JPEG')
+    emoji._check_reference_and_text(Image.new('RGB', (300, 300), 'white'), original.getvalue())
+    assert len(calls) == 3

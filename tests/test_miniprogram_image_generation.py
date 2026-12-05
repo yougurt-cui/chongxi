@@ -298,7 +298,7 @@ def test_pet_attitude_returns_static_transparent_pngs(runtime, monkeypatch):
     client, rows, jobs, calls = runtime
     builds = []
     monkeypatch.setattr(service.pet_emoji, 'build_prompt', lambda: builds.append(True) or service.pet_emoji.MARKER + '9动作')
-    monkeypatch.setattr(service.pet_emoji, 'make_emoji', lambda _: [dict(caption='好耶', png=photo()) for _ in range(9)])
+    monkeypatch.setattr(service.pet_emoji, 'make_emoji', lambda _, **kwargs: [dict(caption='好耶', png=photo()) for _ in range(9)])
     uploaded = []
     def save(image, **kwargs):
         uploaded.append((image.filename, image.content_type, image.stream.read()))
@@ -327,7 +327,7 @@ def test_pet_attitude_returns_static_transparent_pngs(runtime, monkeypatch):
 
 def test_pet_attitude_failure_does_not_report_success(runtime, monkeypatch):
     client, rows, jobs, calls = runtime
-    def fail(_):
+    def fail(_, **kwargs):
         raise ValueError('model returned invalid captions')
     monkeypatch.setattr(service.pet_emoji, 'make_emoji', fail)
     response = client.post(URL, headers={'Authorization': 'Bearer alice'}, data={
@@ -409,7 +409,7 @@ def test_caption_option_passes_to_worker_and_is_idempotent(runtime, monkeypatch)
     assert post('true').status_code == 400
     assert post(None).status_code == 400
     seen = []
-    def make_image(_, with_caption=True):
+    def make_image(_, with_caption=True, reference_bytes=None):
         seen.append(with_caption)
         return [dict(caption='', png=photo()) for _ in range(9)]
     monkeypatch.setattr(service.pet_emoji, 'make_emoji', make_image)
@@ -460,14 +460,15 @@ def test_chat_pair_scene_validation_and_idempotency(runtime):
 
 
 
+@pytest.mark.parametrize('problem', [service.pet_emoji.GeneratedTextError, service.pet_emoji.GeneratedIdentityError])
 @pytest.mark.parametrize('always_text', [False, True])
-def test_emoji_with_generated_text_retries_once(runtime, monkeypatch, always_text):
+def test_emoji_with_generated_text_retries_once(runtime, monkeypatch, always_text, problem):
     client, _, jobs, calls = runtime
     attempts = []
-    def make_image(_):
+    def make_image(_, **kwargs):
         attempts.append(True)
         if always_text or len(attempts) == 1:
-            raise service.pet_emoji.GeneratedTextError('unexpected text')
+            raise problem('unexpected image quality issue')
         return [dict(caption='好耶', png=photo()) for _ in range(9)]
     monkeypatch.setattr(service.pet_emoji, 'make_emoji', make_image)
     response = client.post(URL, headers={'Authorization': 'Bearer alice'}, data={

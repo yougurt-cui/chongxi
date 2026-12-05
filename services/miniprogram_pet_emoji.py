@@ -6,6 +6,7 @@ import threading
 from io import BytesIO
 from pathlib import Path
 from functools import lru_cache
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
@@ -553,6 +554,10 @@ def _font(size):
     return ImageFont.truetype(str(ROOT / 'assets/fonts/ZCOOLKuaiLe-Regular.ttf'), size)
 
 
+class GeneratedIdentityError(ValueError):
+    """The sheet differs substantially from the supplied pet."""
+
+
 class GeneratedTextError(ValueError):
     """The source image contains lettering that cannot be safely captioned."""
 
@@ -615,6 +620,52 @@ def _match_sheet(sheet):
         used.add(caption)
         matches.append((caption, category))
     return matches
+
+
+def _check_reference_and_text(sheet, reference_bytes):
+    """Inspect each row at higher resolution against the reference photo."""
+    from services.miniprogram_pet_image_service import vision_json
+    cfg = get_qwen_config({'model': os.getenv('QWEN_VISION_MODEL') or 'qwen3-vl-plus'})
+    if not cfg.get('api_key'):
+        raise RuntimeError('未配置表情识别模型')
+    with Image.open(BytesIO(reference_bytes)) as original:
+        reference = original.convert('RGB')
+    reference.thumbnail((512, 512), Image.Resampling.LANCZOS)
+    def inspect(row):
+        top = round(row * sheet.height / 3)
+        bottom = round((row + 1) * sheet.height / 3)
+        strip = sheet.crop((0, top, sheet.width, bottom))
+        strip.thumbnail((1800, 600), Image.Resampling.LANCZOS)
+        canvas = Image.new('RGB', (max(strip.width, reference.width), reference.height + strip.height + 24), 'white')
+        canvas.paste(reference, ((canvas.width-reference.width)//2, 0))
+        canvas.paste(strip, ((canvas.width-strip.width)//2, reference.height + 24))
+        data = BytesIO()
+        canvas.save(data, 'JPEG', quality=94)
+        prompt = ('上方是唯一参考宠物照片，下方是一行从左至右三个独立表情。'
+                  '逐张放大观察下方图片，检查是否有任何文字、文字残片、汉字、数字或字母，尤其注意下半部的淡字；'
+                  '毛发、胡须、阴影和装饰不算文字。再对照上方参考照片，仅当可见身份特征明显冲突时标记身份不一致：'
+                  '例如花色区域明显变了、稀疏毛发明显变浓密、体型明显不同；照片看不清的部位、角度和表情变化不要推断为不一致。'
+                  '只返回JSON：{"items":[{"index":1,"text_present":false,"identity_mismatch":false},'
+                  '{"index":2,"text_present":false,"identity_mismatch":false},'
+                  '{"index":3,"text_present":false,"identity_mismatch":false}]}。所有字段必须填写，布尔值不确定时为false。')
+        result, _ = vision_json(data.getvalue(), cfg, prompt, timeout=60.0, max_retries=0,
+                                completion_options={'max_tokens': 500})
+        entries = result.get('items')
+        if not isinstance(entries, list) or len(entries) != 3:
+            raise ValueError('表情质量检查不完整')
+        seen = set()
+        for entry in entries:
+            if not isinstance(entry, dict) or type(entry.get('index')) is not int or entry['index'] not in (1, 2, 3) or entry['index'] in seen:
+                raise ValueError('表情质量检查序号错误')
+            seen.add(entry['index'])
+            if type(entry.get('text_present')) is not bool or type(entry.get('identity_mismatch')) is not bool:
+                raise ValueError('表情质量检查格式错误')
+            if entry['text_present']:
+                raise GeneratedTextError('生图包含多余文字')
+            if entry['identity_mismatch']:
+                raise GeneratedIdentityError('生图与参考宠物明显不一致')
+    with ThreadPoolExecutor(max_workers=3) as executor:
+        list(executor.map(inspect, range(3)))
 
 
 @lru_cache(maxsize=1)
@@ -718,11 +769,13 @@ def _frame(tile, caption):
     return canvas
 
 
-def make_emoji(sheet_bytes, with_caption=True):
+def make_emoji(sheet_bytes, with_caption=True, reference_bytes=None):
     with Image.open(BytesIO(sheet_bytes)) as image:
         sheet = image.convert('RGB')
     if min(sheet.size) < 96 or max(sheet.size) / min(sheet.size) > 1.1:
         raise ValueError('表情九宫格尺寸异常')
+    if reference_bytes is not None:
+        _check_reference_and_text(sheet, reference_bytes)
     matches = _match_sheet(sheet) if with_caption else [(None, None)] * 9
     items = []
     for i in range(9):
