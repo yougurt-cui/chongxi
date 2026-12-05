@@ -193,7 +193,7 @@ def test_without_captions_skips_vision_and_returns_transparent_images(monkeypatc
 
 def test_paired_scenes_have_shared_props_and_valid_actions(monkeypatch):
     for play, configurations in emoji.PAIRED_SCENES.items():
-        assert len(configurations) >= 4
+        assert len(configurations) >= 8
         for prop, entries in configurations.values():
             monkeypatch.setattr(emoji.secrets, 'choice', lambda _, pair=(prop, entries): pair)
             scenes = emoji.choose_play_scenes(play)
