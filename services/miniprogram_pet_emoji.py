@@ -424,6 +424,12 @@ SCENE_CAPTIONS.update({
     ]
 })
 
+# Fifteen curated two-panel scenes with scene-specific dialogue.
+CURATED_SCENE_LIBRARY = json.loads((ROOT / 'pet_emoji_scene_additions.json').read_text(encoding='utf-8'))
+for _play, _scenes in CURATED_SCENE_LIBRARY['scenes'].items():
+    PAIRED_SCENES[_play].update(_scenes)
+SCENE_CAPTIONS.update(CURATED_SCENE_LIBRARY['captions'])
+
 DECLINE_BOX_CAPTIONS = (
     ['箱子里很舒服', '我不想出来', '让我再待会', '今天先不了', '暂时不方便', '这次就算啦'],
     ['下次再约', '箱子离不开我', '抱歉啦', '改天一定', '我先待在这', '谢谢你的邀请'],

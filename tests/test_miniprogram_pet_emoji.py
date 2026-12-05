@@ -245,3 +245,17 @@ def test_each_panel_has_one_key_action_and_flexible_expression(monkeypatch):
                 assert f'关键动作：{action}' in scene
             prompt = emoji.play_prompt(scenes)
             assert '眼神、耳朵、嘴部和其他肢体可自由变化' in prompt
+
+
+def test_curated_scenes_are_paired_and_reference_matching_caption_sets():
+    additions = emoji.CURATED_SCENE_LIBRARY['scenes']
+    assert sum(len(scenes) for scenes in additions.values()) == 15
+    for play, scenes in additions.items():
+        for key, (prop, entries) in scenes.items():
+            assert emoji.PAIRED_SCENES[play][key] == [prop, entries]
+            assert len(entries) == 2 and len(emoji.SCENE_CAPTIONS[prop]) == 2
+            for emotion, action, context in entries:
+                assert action in emoji.LIBRARY[emotion]['actions']
+                assert prop in context
+            assert all(len(lines) == 6 and all(len(line) <= 16 for line in lines)
+                       for lines in emoji.SCENE_CAPTIONS[prop])
