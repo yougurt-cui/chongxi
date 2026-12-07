@@ -23,12 +23,17 @@ def pull_cloud_douyin():
     """Pull the configured Windows crawler files; optional dry_run validates only."""
     if (session.get('workbench_user') or {}).get('role') == 'member':
         return jsonify({'ok': False, 'error': '需要数据管理员权限'}), 403
-    payload = request.get_json(silent=True) or {}
-    if not isinstance(payload, dict) or set(payload) - {'dry_run'} or not isinstance(payload.get('dry_run', False), bool):
-        return jsonify({'ok': False, 'error': '仅支持布尔参数 dry_run'}), 400
+    payload = request.get_json(silent=True) if request.get_data() else {}
+    if not isinstance(payload, dict) or set(payload) - {'dry_run', 'filename'}:
+        return jsonify({'ok': False, 'error': '仅支持 dry_run 和 filename'}), 400
+    dry_run = payload.get('dry_run', False)
+    if not isinstance(dry_run, bool):
+        return jsonify({'ok': False, 'error': 'dry_run 必须为布尔值'}), 400
     try:
-        from services.cloud_douyin_pull_service import pull_and_import
-        return jsonify(pull_and_import(dry_run=payload.get('dry_run', False)))
+        from services.cloud_douyin_pull_service import pull_and_import, validate_filename
+        if 'filename' in payload:
+            validate_filename(payload['filename'])
+        return jsonify(pull_and_import(dry_run=dry_run, filename=payload.get('filename')))
     except ValueError as exc:
         return jsonify({'ok': False, 'error': str(exc)}), 400
     except RuntimeError as exc:

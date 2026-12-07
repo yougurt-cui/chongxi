@@ -8,8 +8,8 @@ import io
 import json
 import os
 import re
-import subprocess
 import shlex
+import subprocess
 import tempfile
 import zipfile
 from pathlib import Path
@@ -28,12 +28,23 @@ def _source_config() -> dict:
     return json.loads(path.read_text(encoding='utf-8'))
 
 
-def _powershell() -> str:
-    # Only server-controlled configuration is used; the request supplies no shell input.
+def validate_filename(filename: str) -> None:
+    if not isinstance(filename, str) or len(filename) > 255 or not NAME.fullmatch(filename):
+        raise ValueError('文件名必须是云电脑导出的评论或帖子 CSV')
+
+
+def _source_script(filename: str | None = None) -> str:
     source = (os.getenv('CHONGXI_DOUYIN_WINDOWS_DIR') or _source_config()['windows_dir']).replace("'", "''")
-    script = r'''$ErrorActionPreference='Stop'
-Add-Type -AssemblyName System.IO.Compression
-$files=@(Get-ChildItem -LiteralPath 'SOURCE_DIR' -File | Where-Object { $_.Name -match '^search_(comments|contents)_[A-Za-z0-9_.-]+\.csv$' })
+    script = "$ErrorActionPreference='Stop'\n"
+    if filename is not None:
+        validate_filename(filename)
+        return script + f"$files=@(Get-Item -LiteralPath (Join-Path '{source}' '{filename}'))\n"
+    return script + (f"$files=@(Get-ChildItem -LiteralPath '{source}' -File | "
+                     + "Where-Object { $_.Name -cmatch '" + NAME.pattern + "' })\n")
+
+
+def _archive_script(filename: str | None) -> str:
+    return _source_script(filename) + r'''Add-Type -AssemblyName System.IO.Compression
 if (($files | Measure-Object -Property Length -Sum).Sum -gt MAX_TOTAL) { throw 'Source files exceed size limit' }
 $m=New-Object System.IO.MemoryStream
 $z=New-Object System.IO.Compression.ZipArchive($m,[System.IO.Compression.ZipArchiveMode]::Create,$true)
@@ -42,11 +53,10 @@ foreach($file in $files) {
   try { $i.CopyTo($o) } finally { $i.Dispose(); $o.Dispose() }
 }
 $z.Dispose(); [Console]::Out.Write([Convert]::ToBase64String($m.ToArray())); $m.Dispose()
-'''.replace('SOURCE_DIR', source).replace('MAX_TOTAL', str(MAX_TOTAL))
-    return base64.b64encode(script.encode('utf-16le')).decode('ascii')
+'''.replace('MAX_TOTAL', str(MAX_TOTAL))
 
 
-def _fetch_archive(output: Path) -> None:
+def _read_windows(script: str, output: Path) -> None:
     identity = os.getenv('CHONGXI_DOUYIN_SSH_KEY', '/root/.ssh/id_ed25519_cloud_csv')
     config = _source_config()
     options = ['-i', identity, '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes',
@@ -56,7 +66,7 @@ def _fetch_archive(output: Path) -> None:
         proxy = ['ssh', *options, '-W', '%h:%p', config['jump_host']]
         cmd.extend(['-o', 'ProxyCommand=' + shlex.join(proxy)])
     cmd.extend(['-p', str(config.get('port', 22)), config['windows_host'],
-                'powershell', '-NoProfile', '-EncodedCommand', _powershell()])
+                'powershell', '-NoProfile', '-EncodedCommand', base64.b64encode(script.encode('utf-16le')).decode('ascii')])
     with output.open('wb') as f:
         try:
             proc = subprocess.run(cmd, stdout=f, stderr=subprocess.PIPE, timeout=180, check=False)
@@ -66,6 +76,29 @@ def _fetch_archive(output: Path) -> None:
         raise RuntimeError('无法读取云电脑数据，请检查跳板连接和 Windows SSH 服务')
     if output.stat().st_size > MAX_TOTAL * 2:
         raise ValueError('传输文件超过大小限制')
+
+
+def source_manifest() -> dict:
+    # Compute readiness using the source machine's clock.
+    script = _source_script() + r'''
+$now = [DateTime]::UtcNow
+$rows = @(foreach ($f in $files) {
+    [PSCustomObject]@{name=$f.Name; size=$f.Length; ticks=[string]$f.LastWriteTimeUtc.Ticks;
+        ready=(($now - $f.LastWriteTimeUtc).TotalSeconds -ge 30)}
+})
+[Console]::Write((ConvertTo-Json -InputObject $rows -Compress))
+'''
+    with tempfile.TemporaryDirectory() as tmp:
+        output = Path(tmp) / 'manifest.json'
+        _read_windows(script, output)
+        rows = json.loads(output.read_text(encoding='utf-8-sig'))
+    if not isinstance(rows, list):
+        raise ValueError('云电脑返回了无效的 CSV 清单')
+    manifest = {}
+    for row in rows:
+        validate_filename(row['name'])
+        manifest[row['name']] = row
+    return manifest
 
 
 def _prepare(encoded: Path, target: Path) -> dict:
@@ -102,7 +135,7 @@ def _prepare(encoded: Path, target: Path) -> dict:
     return {'files': len(files), 'prepared_comments': len(comments), 'prepared_contents': len(contents)}
 
 
-def pull_and_import(*, dry_run: bool = False) -> dict:
+def pull_and_import(*, dry_run: bool = False, filename: str | None = None) -> dict:
     with open(LOCK, 'a') as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -113,8 +146,10 @@ def pull_and_import(*, dry_run: bool = False) -> dict:
             encoded = root / 'transfer.b64'
             prepared = root / 'prepared'
             prepared.mkdir()
-            _fetch_archive(encoded)
+            _read_windows(_archive_script(filename), encoded)
             info = _prepare(encoded, prepared)
+            if filename is not None and (info['files'] != 1 or not (prepared / filename).is_file()):
+                raise ValueError('云电脑返回的 CSV 与请求不符')
             if dry_run:
                 return {'ok': True, 'dry_run': True, **info}
             result = collect_consumer_comments({'steps': ['douyin_contents', 'douyin'],

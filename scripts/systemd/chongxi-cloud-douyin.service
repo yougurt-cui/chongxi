@@ -1,0 +1,13 @@
+[Unit]
+Description=Import new Douyin CSV exports from the cloud computer
+After=network-online.target chongxi.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/admin/projects/chongxi
+EnvironmentFile=/home/admin/projects/chongxi/.env
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/home/admin/projects/chongxi/.venv/bin/python -m scripts.run_cloud_douyin_schedule
+StateDirectory=chongxi-cloud-douyin
+UMask=0077
