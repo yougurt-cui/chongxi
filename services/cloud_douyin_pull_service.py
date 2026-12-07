@@ -1,0 +1,124 @@
+"""Pull the configured Windows crawler export and ingest its Douyin CSVs."""
+from __future__ import annotations
+
+import base64
+import csv
+import fcntl
+import io
+import json
+import os
+import re
+import subprocess
+import shlex
+import tempfile
+import zipfile
+from pathlib import Path
+
+from adapters.comment_data_adapter import load_content_records
+from services.consumer_analysis_service import collect_consumer_comments
+from vendor.csv_mysql_labeling.scripts.generate_douyin_raw_comments_sql import load_records
+
+MAX_TOTAL = 200 * 1024 * 1024
+NAME = re.compile(r'^search_(?:comments|contents)_[A-Za-z0-9_.-]+\.csv$')
+LOCK = '/tmp/chongxi-cloud-douyin-pull.lock'
+
+
+def _source_config() -> dict:
+    path = Path(os.getenv('CHONGXI_DOUYIN_SOURCE_CONFIG', '/etc/chongxi/cloud-douyin.json'))
+    return json.loads(path.read_text(encoding='utf-8'))
+
+
+def _powershell() -> str:
+    # Only server-controlled configuration is used; the request supplies no shell input.
+    source = (os.getenv('CHONGXI_DOUYIN_WINDOWS_DIR') or _source_config()['windows_dir']).replace("'", "''")
+    script = r'''$ErrorActionPreference='Stop'
+Add-Type -AssemblyName System.IO.Compression
+$files=@(Get-ChildItem -LiteralPath 'SOURCE_DIR' -File | Where-Object { $_.Name -match '^search_(comments|contents)_[A-Za-z0-9_.-]+\.csv$' })
+if (($files | Measure-Object -Property Length -Sum).Sum -gt MAX_TOTAL) { throw 'Source files exceed size limit' }
+$m=New-Object System.IO.MemoryStream
+$z=New-Object System.IO.Compression.ZipArchive($m,[System.IO.Compression.ZipArchiveMode]::Create,$true)
+foreach($file in $files) {
+  $e=$z.CreateEntry($file.Name); $o=$e.Open(); $i=[System.IO.File]::OpenRead($file.FullName)
+  try { $i.CopyTo($o) } finally { $i.Dispose(); $o.Dispose() }
+}
+$z.Dispose(); [Console]::Out.Write([Convert]::ToBase64String($m.ToArray())); $m.Dispose()
+'''.replace('SOURCE_DIR', source).replace('MAX_TOTAL', str(MAX_TOTAL))
+    return base64.b64encode(script.encode('utf-16le')).decode('ascii')
+
+
+def _fetch_archive(output: Path) -> None:
+    identity = os.getenv('CHONGXI_DOUYIN_SSH_KEY', '/root/.ssh/id_ed25519_cloud_csv')
+    config = _source_config()
+    options = ['-i', identity, '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes',
+               '-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=10']
+    cmd = ['ssh', *options]
+    if config.get('jump_host'):
+        proxy = ['ssh', *options, '-W', '%h:%p', config['jump_host']]
+        cmd.extend(['-o', 'ProxyCommand=' + shlex.join(proxy)])
+    cmd.extend(['-p', str(config.get('port', 22)), config['windows_host'],
+                'powershell', '-NoProfile', '-EncodedCommand', _powershell()])
+    with output.open('wb') as f:
+        try:
+            proc = subprocess.run(cmd, stdout=f, stderr=subprocess.PIPE, timeout=180, check=False)
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError('连接云电脑超时') from exc
+    if proc.returncode:
+        raise RuntimeError('无法读取云电脑数据，请检查跳板连接和 Windows SSH 服务')
+    if output.stat().st_size > MAX_TOTAL * 2:
+        raise ValueError('传输文件超过大小限制')
+
+
+def _prepare(encoded: Path, target: Path) -> dict:
+    try:
+        archive = base64.b64decode(encoded.read_bytes(), validate=True)
+        z = zipfile.ZipFile(io.BytesIO(archive))
+    except (ValueError, zipfile.BadZipFile) as exc:
+        raise ValueError('云电脑返回的数据不是有效压缩包') from exc
+    with z:
+        files = z.infolist()
+        if len(files) > 1000 or sum(f.file_size for f in files) > MAX_TOTAL:
+            raise ValueError('文件数量或解压大小超过限制')
+        seen = set()
+        for entry in files:
+            if not NAME.fullmatch(entry.filename) or entry.filename in seen:
+                raise ValueError('压缩包包含不支持或重复的文件名')
+            seen.add(entry.filename)
+            raw = z.read(entry)
+            path = target / entry.filename
+            if raw.startswith(b'PK\x03\x04'):
+                if entry.file_size > 20 * 1024 * 1024:
+                    raise ValueError('Excel 文件超过大小限制')
+                import openpyxl
+                workbook = openpyxl.load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
+                with path.open('w', encoding='utf-8-sig', newline='') as f:
+                    csv.writer(f).writerows(workbook.active.iter_rows(values_only=True))
+                workbook.close()
+            else:
+                path.write_bytes(raw)
+    comments = load_records(target)
+    contents = load_content_records(target)
+    if any(not str(row.get('aweme_id') or '').isdigit() for row in comments):
+        raise ValueError('评论缺少真实数字作品 ID，未导入')
+    return {'files': len(files), 'prepared_comments': len(comments), 'prepared_contents': len(contents)}
+
+
+def pull_and_import(*, dry_run: bool = False) -> dict:
+    with open(LOCK, 'a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise RuntimeError('已有拉取任务正在运行') from exc
+        with tempfile.TemporaryDirectory(prefix='chongxi-douyin-') as tmp:
+            root = Path(tmp)
+            encoded = root / 'transfer.b64'
+            prepared = root / 'prepared'
+            prepared.mkdir()
+            _fetch_archive(encoded)
+            info = _prepare(encoded, prepared)
+            if dry_run:
+                return {'ok': True, 'dry_run': True, **info}
+            result = collect_consumer_comments({'steps': ['douyin_contents', 'douyin'],
+                'douyin_dir': str(prepared), 'move_douyin_success_files': False})
+            return {'ok': True, 'dry_run': False, **info,
+                    'results': {k: {x: v for x, v in item.items() if x in ('table_name', 'prepared_rows', 'inserted_rows')}
+                                for k, item in result['results'].items()}}

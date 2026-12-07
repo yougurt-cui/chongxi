@@ -1,6 +1,6 @@
 """Database sync API -- incremental sync from local MySQL to remote server."""
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, jsonify, request, session
 
 from api.enterprise_api import admin_required
 from services.db_sync_service import SYNC_TABLES, sync_tables
@@ -15,6 +15,28 @@ SYNCABLE_TABLES = (
 )
 # 兼容旧引用（2026-10-26 前只有两张评论表）
 RAW_COMMENT_TABLES = SYNCABLE_TABLES
+
+
+@db_sync_api.post('/cloud-douyin')
+@admin_required
+def pull_cloud_douyin():
+    """Pull the configured Windows crawler files; optional dry_run validates only."""
+    if (session.get('workbench_user') or {}).get('role') == 'member':
+        return jsonify({'ok': False, 'error': '需要数据管理员权限'}), 403
+    payload = request.get_json(silent=True) or {}
+    if not isinstance(payload, dict) or set(payload) - {'dry_run'} or not isinstance(payload.get('dry_run', False), bool):
+        return jsonify({'ok': False, 'error': '仅支持布尔参数 dry_run'}), 400
+    try:
+        from services.cloud_douyin_pull_service import pull_and_import
+        return jsonify(pull_and_import(dry_run=payload.get('dry_run', False)))
+    except ValueError as exc:
+        return jsonify({'ok': False, 'error': str(exc)}), 400
+    except RuntimeError as exc:
+        return jsonify({'ok': False, 'error': str(exc)}), 409
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception('cloud_douyin_pull_failed')
+        return jsonify({'ok': False, 'error': '拉取或导入失败，请检查服务日志；部分数据可能已经导入'}), 500
 
 
 def _normalize_raw_comment_tables(value):
