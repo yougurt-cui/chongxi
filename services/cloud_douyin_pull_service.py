@@ -15,12 +15,14 @@ import zipfile
 from pathlib import Path
 
 from adapters.comment_data_adapter import load_content_records
-from services.consumer_analysis_service import collect_consumer_comments
 from vendor.csv_mysql_labeling.scripts.generate_douyin_raw_comments_sql import load_records
 
 MAX_TOTAL = 200 * 1024 * 1024
 NAME = re.compile(r'^search_(?:comments|contents)_[A-Za-z0-9_.-]+\.csv$')
 LOCK = '/tmp/chongxi-cloud-douyin-pull.lock'
+DESTINATION = '8.130.170.148'
+DESTINATION_UUID = '31d6b18c-3327-11f1-95c6-00163e093882'
+REMOTE_IMPORTER = '/opt/chongxi-comment-cleaning/import_cloud_douyin.py'
 
 
 def _source_config() -> dict:
@@ -135,6 +137,41 @@ def _prepare(encoded: Path, target: Path) -> dict:
     return {'files': len(files), 'prepared_comments': len(comments), 'prepared_contents': len(contents)}
 
 
+def _import_on_destination(prepared: Path, *, dry_run: bool) -> dict:
+    """Send validated CSVs to the old server; never fall back to the local DB."""
+    identity = os.getenv('CHONGXI_DOUYIN_SSH_KEY', '/root/.ssh/id_ed25519_cloud_csv')
+    cmd = ['ssh', '-i', identity, '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes',
+           '-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=10',
+           'root@' + DESTINATION, '/home/admin/projects/chongxi/.venv/bin/python',
+           REMOTE_IMPORTER]
+    if dry_run:
+        cmd.append('--dry-run')
+    with tempfile.TemporaryFile() as archive:
+        with zipfile.ZipFile(archive, 'w', compression=zipfile.ZIP_DEFLATED) as z:
+            for path in sorted(prepared.iterdir()):
+                if not path.is_file() or not NAME.fullmatch(path.name):
+                    raise ValueError('待导入目录包含不支持的文件')
+                z.write(path, path.name)
+        archive.seek(0)
+        try:
+            proc = subprocess.run(cmd, stdin=archive, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, timeout=600, check=False)
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError('目标服务器导入超时，部分数据可能已写入') from exc
+    if proc.returncode:
+        raise RuntimeError('目标服务器导入失败，部分数据可能已写入；请检查目标服务器日志')
+    try:
+        result = json.loads(proc.stdout)
+    except (ValueError, UnicodeError) as exc:
+        raise RuntimeError('目标服务器返回无效结果，部分数据可能已写入') from exc
+    if (not isinstance(result, dict) or result.get('ok') is not True
+            or result.get('server_uuid') != DESTINATION_UUID
+            or result.get('database') != 'csv_labeling'
+            or result.get('dry_run') is not dry_run):
+        raise RuntimeError('目标服务器返回的数据库信息不匹配，部分数据可能已写入')
+    return result
+
+
 def pull_and_import(*, dry_run: bool = False, filename: str | None = None) -> dict:
     with open(LOCK, 'a') as lock:
         try:
@@ -150,10 +187,7 @@ def pull_and_import(*, dry_run: bool = False, filename: str | None = None) -> di
             info = _prepare(encoded, prepared)
             if filename is not None and (info['files'] != 1 or not (prepared / filename).is_file()):
                 raise ValueError('云电脑返回的 CSV 与请求不符')
-            if dry_run:
-                return {'ok': True, 'dry_run': True, **info}
-            result = collect_consumer_comments({'steps': ['douyin_contents', 'douyin'],
-                'douyin_dir': str(prepared), 'move_douyin_success_files': False})
-            return {'ok': True, 'dry_run': False, **info,
-                    'results': {k: {x: v for x, v in item.items() if x in ('table_name', 'prepared_rows', 'inserted_rows')}
-                                for k, item in result['results'].items()}}
+            result = _import_on_destination(prepared, dry_run=dry_run)
+            if any(result.get(k) != info[k] for k in info):
+                raise RuntimeError('目标服务器接收的文件或记录数量不一致，部分数据可能已写入')
+            return {**result, 'destination_server': DESTINATION}

@@ -11,7 +11,9 @@ import requests
 from services.cloud_douyin_pull_service import source_manifest
 
 ENDPOINT = 'http://127.0.0.1:15386/api/sync/cloud-douyin'
-STATE = Path('/var/lib/chongxi-cloud-douyin/imports.sqlite3')
+# Destination-specific state: versions imported to the new server must not be
+# treated as already imported to the old server after changing the destination.
+STATE = Path('/var/lib/chongxi-cloud-douyin/imports-8.130.170.148.sqlite3')
 LOG = logging.getLogger(__name__)
 
 
