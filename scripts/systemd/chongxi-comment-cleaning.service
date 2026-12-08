@@ -1,0 +1,16 @@
+[Unit]
+Description=Run scheduled Douyin comment denoise and batch extraction (req 68)
+After=network-online.target mysqld.service chongxi-comment-denoise-api.service
+Requires=chongxi-comment-denoise-api.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/opt/chongxi-comment-cleaning
+EnvironmentFile=-/home/admin/projects/chongxi/.env
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/home/admin/projects/chongxi/.venv/bin/python /opt/chongxi-comment-cleaning/run_comment_cleaning_schedule.py
+StateDirectory=chongxi-comment-cleaning-schedule
+TimeoutStartSec=35min
+UMask=0077
