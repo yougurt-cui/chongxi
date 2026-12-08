@@ -1,5 +1,6 @@
 import unittest
 from io import BytesIO
+from unittest.mock import MagicMock, patch
 
 from werkzeug.datastructures import FileStorage
 
@@ -11,6 +12,21 @@ def make_file(filename: str, content_type: str = "image/jpeg") -> FileStorage:
 
 
 class MiniProgramMomentImageServiceTest(unittest.TestCase):
+    def test_grid_and_original_emoji_image_are_not_public(self):
+        task_id = 'a' * 32
+        for filename, task_exists in [('emoji-grid-' + task_id + '.png', False),
+                                       ('guzi-' + task_id + '.jpg', True)]:
+            with self.subTest(filename=filename):
+                cursor = MagicMock()
+                cursor.fetchone.side_effect = [{'original_filename': filename}, {'1': 1} if task_exists else None]
+                conn = MagicMock()
+                conn.cursor.return_value.__enter__.return_value = cursor
+                manager = MagicMock()
+                manager.__enter__.return_value = conn
+                with patch.object(service, 'init_miniprogram_moment_image_tables'), patch.object(service, '_connect_app', return_value=manager):
+                    with self.assertRaises(LookupError):
+                        service.get_moment_image('b' * 32)
+
     def test_upload_file_accepts_supported_image(self):
         original, suffix, content_type = service._normalize_upload_file(make_file("cat.jpg"))
         self.assertEqual(original, "cat.jpg")

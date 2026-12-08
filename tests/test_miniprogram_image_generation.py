@@ -318,11 +318,20 @@ def test_pet_attitude_returns_static_transparent_pngs(runtime, monkeypatch):
     assert calls[0][1]['json']['model'] == service.BADGE_MODEL
     item = client.get(URL + '/' + first.json['item']['id'], headers={'Authorization': 'Bearer alice'}).json['item']
     assert len(item['emoji_items']) == 9
-    assert len(uploaded) == 11
+    assert len(uploaded) == 9
+    assert all(name.startswith('emoji-') and not name.startswith('emoji-grid-') for name, _, _ in uploaded)
     assert item['emoji_items'][0]['png_url'].endswith('.png')
     assert item['emoji_items'][0]['gif_url'] == item['emoji_items'][0]['png_url']
-    assert item['image_url'].endswith('.png')
+    assert item['image_url'] is None
     assert all(content_type != 'image/gif' for _, content_type, _ in uploaded)
+
+
+def test_old_emoji_sheet_url_is_not_returned():
+    item = service._public({'id': '1' * 32, 'status': 'succeeded',
+                            'prompt': service.pet_emoji.MARKER + 'prompt',
+                            'image_url': '/api/miniprogram/moment-images/old-sheet',
+                            'error': None, 'emoji_items_json': '[]'})
+    assert item['image_url'] is None
 
 
 def test_pet_attitude_failure_does_not_report_success(runtime, monkeypatch):

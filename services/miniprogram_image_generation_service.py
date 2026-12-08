@@ -212,6 +212,9 @@ def _update(task_id, status, *, image_url=None, error=None, emoji_items=None):
 
 def _public(row):
     result = {key: row.get(key) for key in ('id', 'status', 'image_url', 'error')}
+    # Emoji sheets are processing intermediates; only individual items are public.
+    if str(row.get('prompt') or '').startswith(pet_emoji.MARKER):
+        result['image_url'] = None
     if row.get('has_input_image'):
         result['input_image_url'] = f"/api/miniprogram/image-generations/{row['id']}/input-image"
     if row.get('emoji_items_json'):
@@ -497,11 +500,7 @@ def _run(row, content, config, play=None, with_caption=True):
                         raise
                     logger.info('Retrying emoji sheet after quality check: task=%s', row['id'])
                     generated = generate_reference_image(content, row['prompt'], config)
-        saved = upload_moment_image(FileStorage(stream=BytesIO(generated), filename=f"guzi-{row['id']}.jpg", content_type='image/jpeg'), user_id=row['user_id'])
         if items is not None:
-            grid = FileStorage(stream=BytesIO(pet_emoji.make_grid(items)),
-                               filename=f'emoji-grid-{row["id"]}.png', content_type='image/png')
-            saved = upload_moment_image(grid, user_id=row['user_id'])
             emoji_items = []
             for index, item in enumerate(items, 1):
                 image = FileStorage(stream=BytesIO(item['png']),
@@ -509,7 +508,10 @@ def _run(row, content, config, play=None, with_caption=True):
                 url = upload_moment_image(image, user_id=row['user_id'])['item']['url']
                 # Existing clients can still read gif_url; the asset is static PNG.
                 emoji_items.append({'caption': item['caption'], 'png_url': url, 'gif_url': url})
-        _update(row['id'], 'succeeded', image_url=saved['item']['url'], emoji_items=emoji_items)
+            _update(row['id'], 'succeeded', image_url=None, emoji_items=emoji_items)
+        else:
+            saved = upload_moment_image(FileStorage(stream=BytesIO(generated), filename=f"guzi-{row['id']}.jpg", content_type='image/jpeg'), user_id=row['user_id'])
+            _update(row['id'], 'succeeded', image_url=saved['item']['url'])
     except Exception:
         # Do not expose vendor response bodies, API keys or base64 photos to the client/logs.
         logger.warning('Reference image generation failed: task=%s', row['id'])

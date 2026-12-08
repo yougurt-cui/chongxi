@@ -372,6 +372,18 @@ def get_moment_image(file_id: Any) -> dict[str, Any]:
                 (cleaned_file_id,),
             )
             row = cursor.fetchone()
+            if row:
+                filename = str(row.get('original_filename') or '')
+                if re.fullmatch(r'emoji-grid-[0-9a-f]{32}\.png', filename):
+                    raise LookupError("图片不存在")
+                raw = re.fullmatch(r'guzi-([0-9a-f]{32})\.jpg', filename)
+                if raw:
+                    # Only sheets from emoji generation are blocked; ordinary
+                    # guzi images retain their existing public access.
+                    cursor.execute("SELECT 1 FROM miniprogram_image_generation WHERE id=%s AND LEFT(prompt, %s)=%s LIMIT 1",
+                                   (raw.group(1), len('【宠物表情九宫格】'), '【宠物表情九宫格】'))
+                    if cursor.fetchone():
+                        raise LookupError("图片不存在")
     if not row:
         raise LookupError("图片不存在")
     storage_value = str(row.get("storage_path") or "")
