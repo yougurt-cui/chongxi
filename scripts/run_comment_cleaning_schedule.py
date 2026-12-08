@@ -65,6 +65,8 @@ class ScheduleConfig:
     extract_search_keyword: str = ''
     daily_extract_cap: int = 2000
     max_consecutive_failures: int = 3
+    extract_max_error_attempts: int = 2
+    extract_error_cooldown_minutes: int = 60
     timezone: str = 'Asia/Shanghai'
 
     def validate(self) -> 'ScheduleConfig':
@@ -77,6 +79,10 @@ class ScheduleConfig:
             raise ValueError('daily_extract_cap must be a non-negative integer')
         if type(self.max_consecutive_failures) is not int or self.max_consecutive_failures < 1:
             raise ValueError('max_consecutive_failures must be an integer >= 1')
+        if type(self.extract_max_error_attempts) is not int or self.extract_max_error_attempts < 0:
+            raise ValueError('extract_max_error_attempts must be a non-negative integer')
+        if type(self.extract_error_cooldown_minutes) is not int or self.extract_error_cooldown_minutes < 0:
+            raise ValueError('extract_error_cooldown_minutes must be a non-negative integer')
         if not isinstance(self.extract_search_keyword, str) or len(self.extract_search_keyword) > 255:
             raise ValueError('extract_search_keyword must be a string <= 255 chars')
         if not isinstance(self.denoise_enabled, bool) or not isinstance(self.extract_enabled, bool):
@@ -187,6 +193,50 @@ class DenoiseApiClient:
         return self._request('GET', f'/api/comment-extract/runs/{job_id}')
 
 
+def build_pending_extract_query(
+    *,
+    search_keyword: str = '',
+    skip_existing: bool = True,
+    max_error_attempts: int = 2,
+    error_cooldown_minutes: int = 60,
+) -> tuple[str, list[Any]]:
+    clauses = [
+        "d.noise_status = 'keep'",
+        'd.source_hash = SHA2(c.comment_text, 256)',
+        'EXISTS (SELECT 1 FROM douyin_comment_search_term_map m WHERE m.comment_external_id = c.external_id)',
+    ]
+    args: list[Any] = []
+    if search_keyword:
+        clauses.append('c.search_keyword = %s')
+        args.append(search_keyword)
+    if skip_existing:
+        clauses.append(
+            'NOT EXISTS (SELECT 1 FROM douyin_comment_typed_extraction t '
+            'WHERE t.comment_external_id = c.external_id AND t.source_hash = d.source_hash)'
+        )
+        having_parts: list[str] = []
+        if max_error_attempts > 0:
+            having_parts.append('COUNT(*) >= %s')
+            args.append(max_error_attempts)
+        if error_cooldown_minutes > 0:
+            having_parts.append('MAX(e.updated_at) >= NOW() - INTERVAL %s MINUTE')
+            args.append(error_cooldown_minutes)
+        if having_parts:
+            clauses.append(
+                'NOT EXISTS ('
+                'SELECT 1 FROM douyin_comment_typed_extraction_errors e '
+                'WHERE e.comment_external_id = c.external_id '
+                'GROUP BY e.comment_external_id '
+                'HAVING ' + ' OR '.join(having_parts) + ')'
+            )
+    sql = (
+        'SELECT COUNT(*) FROM douyin_raw_comments c '
+        'JOIN douyin_comment_denoise d ON d.comment_external_id = c.external_id '
+        'WHERE ' + ' AND '.join(clauses)
+    )
+    return sql, args
+
+
 class MySQLBacklogProbe:
     """Read-only probe against local csv_labeling to avoid redundant denoise/extract runs."""
 
@@ -232,25 +282,19 @@ class MySQLBacklogProbe:
                 return None
             raise
 
-    def pending_extract_count(self, *, search_keyword: str = '', skip_existing: bool = True) -> int | None:
-        clauses = [
-            "d.noise_status = 'keep'",
-            'd.source_hash = SHA2(c.comment_text, 256)',
-            'EXISTS (SELECT 1 FROM douyin_comment_search_term_map m WHERE m.comment_external_id = c.external_id)',
-        ]
-        args: list[Any] = []
-        if search_keyword:
-            clauses.append('c.search_keyword = %s')
-            args.append(search_keyword)
-        if skip_existing:
-            clauses.append(
-                'NOT EXISTS (SELECT 1 FROM douyin_comment_typed_extraction t '
-                'WHERE t.comment_external_id = c.external_id AND t.source_hash = d.source_hash)'
-            )
-        sql = (
-            'SELECT COUNT(*) FROM douyin_raw_comments c '
-            'JOIN douyin_comment_denoise d ON d.comment_external_id = c.external_id '
-            'WHERE ' + ' AND '.join(clauses)
+    def pending_extract_count(
+        self,
+        *,
+        search_keyword: str = '',
+        skip_existing: bool = True,
+        max_error_attempts: int = 2,
+        error_cooldown_minutes: int = 60,
+    ) -> int | None:
+        sql, args = build_pending_extract_query(
+            search_keyword=search_keyword,
+            skip_existing=skip_existing,
+            max_error_attempts=max_error_attempts,
+            error_cooldown_minutes=error_cooldown_minutes,
         )
         try:
             with self._connect() as db, db.cursor() as cur:
@@ -259,10 +303,68 @@ class MySQLBacklogProbe:
                 return int(row[0]) if row else 0
         except Exception as exc:
             if getattr(exc, 'args', None) and exc.args[0] == 1146:
-                # Extraction result table may not exist yet before the first run; probe without it.
+                # Result or error table may not exist yet before the first run.
+                if max_error_attempts > 0 or error_cooldown_minutes > 0:
+                    return self.pending_extract_count(
+                        search_keyword=search_keyword,
+                        skip_existing=skip_existing,
+                        max_error_attempts=0,
+                        error_cooldown_minutes=0,
+                    )
                 if skip_existing:
-                    return self.pending_extract_count(search_keyword=search_keyword, skip_existing=False)
+                    return self.pending_extract_count(
+                        search_keyword=search_keyword,
+                        skip_existing=False,
+                        max_error_attempts=0,
+                        error_cooldown_minutes=0,
+                    )
                 return None
+            raise
+
+    def extract_error_backlog(
+        self,
+        *,
+        max_error_attempts: int = 2,
+        error_cooldown_minutes: int = 60,
+    ) -> dict[str, int]:
+        sql = """
+            SELECT
+                COALESCE(SUM(CASE WHEN %s > 0 AND fail_cnt >= %s THEN 1 ELSE 0 END), 0) AS quarantined,
+                COALESCE(SUM(
+                    CASE WHEN (%s = 0 OR fail_cnt < %s)
+                          AND %s > 0
+                          AND last_at >= NOW() - INTERVAL %s MINUTE
+                         THEN 1 ELSE 0 END
+                ), 0) AS cooling_down
+            FROM (
+                SELECT e.comment_external_id, COUNT(*) AS fail_cnt, MAX(e.updated_at) AS last_at
+                FROM douyin_comment_typed_extraction_errors e
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM douyin_comment_typed_extraction t
+                    WHERE t.comment_external_id = e.comment_external_id
+                )
+                GROUP BY e.comment_external_id
+            ) x
+        """
+        args = (
+            max_error_attempts,
+            max_error_attempts,
+            max_error_attempts,
+            max_error_attempts,
+            error_cooldown_minutes,
+            error_cooldown_minutes,
+        )
+        try:
+            with self._connect() as db, db.cursor() as cur:
+                cur.execute(sql, args)
+                row = cur.fetchone()
+                return {
+                    'quarantined_extract_errors': int(row[0]) if row else 0,
+                    'cooling_down_extract_errors': int(row[1]) if row else 0,
+                }
+        except Exception as exc:
+            if getattr(exc, 'args', None) and exc.args[0] == 1146:
+                return {'quarantined_extract_errors': 0, 'cooling_down_extract_errors': 0}
             raise
 
 
@@ -548,6 +650,8 @@ def run_cycle(
             probe.pending_extract_count(
                 search_keyword=cfg.extract_search_keyword,
                 skip_existing=cfg.extract_skip_existing,
+                max_error_attempts=cfg.extract_max_error_attempts,
+                error_cooldown_minutes=cfg.extract_error_cooldown_minutes,
             )
             if probe is not None
             else None
@@ -699,16 +803,27 @@ def main(argv: list[str] | None = None) -> int:
             'extract_search_keyword': cfg.extract_search_keyword,
             'daily_extract_cap': cfg.daily_extract_cap,
             'max_consecutive_failures': cfg.max_consecutive_failures,
+            'extract_max_error_attempts': cfg.extract_max_error_attempts,
+            'extract_error_cooldown_minutes': cfg.extract_error_cooldown_minutes,
         }
         if probe is not None:
             try:
-                payload['backlog'] = {
+                backlog = {
                     'pending_denoise': probe.pending_denoise_count(),
                     'pending_extract': probe.pending_extract_count(
                         search_keyword=cfg.extract_search_keyword,
                         skip_existing=cfg.extract_skip_existing,
+                        max_error_attempts=cfg.extract_max_error_attempts,
+                        error_cooldown_minutes=cfg.extract_error_cooldown_minutes,
                     ),
                 }
+                backlog.update(
+                    probe.extract_error_backlog(
+                        max_error_attempts=cfg.extract_max_error_attempts,
+                        error_cooldown_minutes=cfg.extract_error_cooldown_minutes,
+                    )
+                )
+                payload['backlog'] = backlog
             except Exception as exc:
                 payload['backlog_error'] = str(exc)
         print(json.dumps(payload, ensure_ascii=False, indent=2))

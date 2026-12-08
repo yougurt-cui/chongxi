@@ -19,7 +19,14 @@ class FakeProbe:
     def pending_denoise_count(self):
         return self.pending_denoise
 
-    def pending_extract_count(self, *, search_keyword='', skip_existing=True):
+    def pending_extract_count(
+        self,
+        *,
+        search_keyword='',
+        skip_existing=True,
+        max_error_attempts=2,
+        error_cooldown_minutes=60,
+    ):
         return self.pending_extract
 
 
@@ -332,6 +339,44 @@ class CommentCleaningScheduleTests(unittest.TestCase):
         unknown_cfg.write_text(json.dumps({'mystery_key': 1}), encoding='utf-8')
         with self.assertRaises(ValueError):
             sched.load_config(unknown_cfg)
+
+        neg_err_cfg = self.root / 'neg_err.json'
+        neg_err_cfg.write_text(json.dumps({'extract_max_error_attempts': -1}), encoding='utf-8')
+        with self.assertRaises(ValueError):
+            sched.load_config(neg_err_cfg)
+
+        neg_cool_cfg = self.root / 'neg_cool.json'
+        neg_cool_cfg.write_text(json.dumps({'extract_error_cooldown_minutes': -5}), encoding='utf-8')
+        with self.assertRaises(ValueError):
+            sched.load_config(neg_cool_cfg)
+
+    def test_pending_extract_query_includes_error_quarantine_and_cooldown(self):
+        sql, args = sched.build_pending_extract_query(
+            search_keyword='猫粮推荐',
+            skip_existing=True,
+            max_error_attempts=2,
+            error_cooldown_minutes=60,
+        )
+        self.assertIn('douyin_comment_typed_extraction_errors', sql)
+        self.assertIn('COUNT(*) >= %s', sql)
+        self.assertIn('INTERVAL %s MINUTE', sql)
+        self.assertEqual(args, ['猫粮推荐', 2, 60])
+
+        sql_no_skip, args_no_skip = sched.build_pending_extract_query(
+            skip_existing=False,
+            max_error_attempts=2,
+            error_cooldown_minutes=60,
+        )
+        self.assertNotIn('douyin_comment_typed_extraction_errors', sql_no_skip)
+        self.assertEqual(args_no_skip, [])
+
+        sql_no_err, args_no_err = sched.build_pending_extract_query(
+            skip_existing=True,
+            max_error_attempts=0,
+            error_cooldown_minutes=0,
+        )
+        self.assertNotIn('douyin_comment_typed_extraction_errors', sql_no_err)
+        self.assertEqual(args_no_err, [])
 
     def test_no_pending_extract_skips_extract_post(self):
         cfg = self._cfg()

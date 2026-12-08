@@ -22,7 +22,9 @@
   "extract_search_keyword": "",
   "extract_skip_existing": true,
   "extract_dry_run": false,
-  "max_consecutive_failures": 3
+  "max_consecutive_failures": 3,
+  "extract_max_error_attempts": 2,
+  "extract_error_cooldown_minutes": 60
 }
 ```
 
@@ -53,7 +55,15 @@ systemctl list-timers chongxi-comment-cleaning.timer --all
 journalctl -u chongxi-comment-cleaning.service -n 30 --no-pager
 ```
 
+## 失败样本隔离与退避机制
+
+老服务器 `/opt/chongxi-comment-cleaning/typed_job.py` 与本调度探针已统一开启失败样本退避与隔离（仅在 `skip_existing=true` 时生效，人工排查传 `skip_existing=false` 仍可强制重跑）：
+
+- 某条评论在 `douyin_comment_typed_extraction_errors` 中累计失败 **≥ 2 次**（`EXTRACT_MAX_ERROR_ATTEMPTS=2`）时自动隔离，不再进入自动队列，避免 `ORDER BY external_id` 头部反复卡死并消耗模型额度；
+- 首次失败的评论进入 **60 分钟冷却期**（`EXTRACT_ERROR_COOLDOWN_MINUTES=60`），不阻塞紧邻批次，冷却结束后自动再试 1 次；
+- `douyin_comment_typed_extraction_errors` 已建立二级索引 `idx_comment_updated(comment_external_id, updated_at)`；
+- `--status` 实时输出 `pending_extract`、`quarantined_extract_errors` 与 `cooling_down_extract_errors`，方便按需复核提示词或规则。
+
 ## 后续可继续完善的已知项
 
-- `typed_job.py` 当前筛选 SQL 仅排除了成功表 `douyin_comment_typed_extraction`，未排除错误表 `douyin_comment_typed_extraction_errors`，若头部出现长期失败样本可能重复消耗额度（本调度已通过整批全败计入熔断兜底，后续可在服务端补齐退避跳过）。
 - `search_terms.json` 目前为手工更新的静态快照；快照更新后，本调度会在下一轮自动检测到 `sha256` 变更并触发重算。
