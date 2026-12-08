@@ -11,9 +11,10 @@ from PIL import Image
 BASE = 'https://www.chengwuos.shop/v1/templates/pet-badge'
 MODEL = 'chengwu:gpt-image-2.6-flare'
 STYLES = {
-    'washi-collage': '纸胶带拼贴', 'korean-flat': '韩式稚拙扁平插画',
-    'japanese-ink': '日系自由线描', 'lifestyle-doodle': '生活涂鸦插画',
-    'naive-hand-drawn': '稚拙手绘', 'felt-relief': '毛毡浅浮雕',
+    'washi-collage': '手工撕纸拼贴',
+    'lifestyle-doodle': '蜡笔表情插画',
+    'naive-hand-drawn': '复古角色绘本',
+    'felt-relief': '3D 针扎羊毛毡公仔',
 }
 MAX_BYTES = 10 * 1024 * 1024
 REVIEW = '请联系管理员核对该笔生成记录后再尝试'
@@ -52,6 +53,12 @@ def failure(reason, receipt=None):
         'image_rejected': '照片未通过审核，请更换照片',
         'insufficient_credits': '徽章额度不足，请联系管理员',
         'job_not_found': '徽章任务已过期或不可用',
+        'invalid_api_key': '徽章服务密钥无效，请联系管理员',
+        'model_access_denied': '徽章服务模型或权限不可用，请联系管理员',
+        'invalid_style': '请选择有效的徽章风格',
+        'image_too_large': '图片过大，请更换或压缩后重试',
+        'unsupported_image': '请使用 JPG 或 PNG 图片',
+        'idempotency_conflict': '该请求与之前的照片或风格不一致，请重新创建',
     }.get(reason, '徽章转绘失败，请稍后重试'))
 
 
@@ -98,7 +105,7 @@ def poll(receipt):
     output.seek(0)
     try:
         with Image.open(output) as image:
-            if image.format != 'PNG' or image.size != (1024, 1024):
+            if image.format != 'PNG' or image.size != (1000, 1000):
                 raise failure('invalid_image_result')
             image.load()
     except (OSError, Image.DecompressionBombError) as exc:

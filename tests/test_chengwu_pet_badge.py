@@ -19,7 +19,7 @@ def response(status, body, retry=None):
 
 def test_submit_and_download(monkeypatch):
     image = BytesIO()
-    Image.new('RGB', (1024, 1024)).save(image, 'PNG')
+    Image.new('RGB', (1000, 1000)).save(image, 'PNG')
     replies = iter([
         response(202, b'{"id":"job_1"}'),
         response(200, b'{"status":"processing"}', '9'),
@@ -69,3 +69,16 @@ def test_invalid_png(monkeypatch):
     monkeypatch.setattr(requests, 'request', lambda *a, **kw: next(replies))
     with pytest.raises(badge.BadgeFailed, match='核对'):
         badge.poll('job_1')
+
+
+def test_old_1024_output_is_rejected(monkeypatch):
+    image = BytesIO()
+    Image.new('RGB', (1024, 1024)).save(image, 'PNG')
+    replies = iter([response(200, b'{"status":"succeeded"}'), response(200, image.getvalue())])
+    monkeypatch.setattr(requests, 'request', lambda *a, **kw: next(replies))
+    with pytest.raises(badge.BadgeFailed, match='核对'):
+        badge.poll('job_1')
+
+
+def test_supported_style_ids():
+    assert set(badge.STYLES) == {'washi-collage', 'lifestyle-doodle', 'naive-hand-drawn', 'felt-relief'}

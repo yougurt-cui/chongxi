@@ -33,7 +33,9 @@ DDL = (
     """CREATE TABLE IF NOT EXISTS experience_search_term (
        topic_key CHAR(64) NOT NULL, position_no TINYINT UNSIGNED NOT NULL, search_term VARCHAR(255) NOT NULL,
        category VARCHAR(32) NOT NULL DEFAULT '未分类', term_type VARCHAR(32) NOT NULL DEFAULT '待确认',
+       topic_type VARCHAR(32) NULL, health_topic VARCHAR(255) NULL, knowledge_type VARCHAR(32) NULL,
        health_issue VARCHAR(255) NULL COMMENT '关联的健康问题，待确认时为空',
+       health_topic_category VARCHAR(32) NULL,
        PRIMARY KEY(topic_key, position_no), UNIQUE KEY uq_term(topic_key,search_term),
        FOREIGN KEY(topic_key) REFERENCES experience_topic(topic_key) ON DELETE CASCADE
        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4""",
@@ -306,7 +308,7 @@ def ensure_term_classification_columns(cur):
     """Add classification fields to existing installations without rewriting terms."""
     cur.execute("""SELECT COLUMN_NAME FROM information_schema.COLUMNS
                    WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='experience_search_term'
-                   AND COLUMN_NAME IN ('category','term_type','health_issue')""")
+                   AND COLUMN_NAME IN ('category','term_type','health_issue','health_topic','topic_type','knowledge_type','health_topic_category')""")
     existing = {row['COLUMN_NAME'].lower() for row in cur.fetchall()}
     if 'category' not in existing:
         cur.execute("ALTER TABLE experience_search_term ADD COLUMN category VARCHAR(32) NOT NULL DEFAULT '未分类'")
@@ -316,9 +318,63 @@ def ensure_term_classification_columns(cur):
         cur.execute("ALTER TABLE experience_search_term ADD COLUMN health_issue VARCHAR(255) NULL COMMENT '关联的健康问题，待确认时为空'")
 
 
-def publish(conn, source, extracted):
+    for name, size in (("health_topic", 255), ("topic_type", 32), ("knowledge_type", 32), ("health_topic_category", 32)):
+        if name not in existing:
+            cur.execute(f"ALTER TABLE experience_search_term ADD COLUMN {name} VARCHAR({size}) NULL")
+
+
+CLASSIFY_PROMPT = """根据社区检索词及关联场景、行为和结果，理解每个词的健康主题和检索意图。
+健康主题必须逐字从输入的标准主题词表选择，优先选择检索词明确表达的核心健康问题；如便臭选粪便异味，换粮后呕吐选呕吐，软便益生菌选软便。普通选粮且无明确健康问题选宠物食品选择。不能匹配、意图不清、或存在多个同等明确问题时选待确认，不猜测诊断；干呕不等同呕吐。主题类型仅可选异常、预防、待确认；知识类型仅可选问题类、措施类、关联类、待确认。
+问题类关注问题、症状、异常表现、疾病或原因；关联类关注使用什么具体产品、产品选择或使用体验，如软便吃什么益生菌、驱虫药推荐；措施类关注采取什么做法、护理、处置或管理举措，如软便如何护理、驱虫步骤。产品与举措同时出现时，重点是选哪款或使用何种产品归关联类，重点是如何操作或护理归措施类。仅根据检索词主要意图分类，关联场景仅作消歧，不能因场景提到产品而判为关联类；无法确定填待确认。
+健康主题细分 health_topic_category：观察现象（直接观察到的身体或行为变化，如呕吐、软便、乱尿）；风险事件（已发生且可能影响健康的事件，如打架、坠落、误食）；疾病与健康状态（已识别或怀疑的疾病、生理或心理状态，如应激、脱水、耳螨）。仅按主题本身分类，不把表现推断为疾病；日常预防等不适用时填不适用，证据不足或多义时填待确认。
+term_type 为检索词表达类型：症状与表现、原因与疾病、行为与习惯、做法与护理、产品与配方、结果与变化、待确认。以检索词的明确重点为准；便便味道重属症状与表现，换粮属做法与护理，猫粮或药品属产品与配方；不明确填待确认。
+证据不足或多义时填待确认，不能把预期当作事实，不要编造诊断。
+只输出 JSON：{"items":[{"search_term":"原词","health_topic":"主题或待确认","topic_type":"待确认","knowledge_type":"待确认","health_topic_category":"待确认","term_type":"待确认"}]}，每个输入词恰好一项。"""
+
+
+def classify_terms(fields, terms):
+    from services.guardian_conversation_context import _model
+    taxonomy = json.loads((Path(__file__).resolve().parents[1] / "config/community_health_topics.json").read_text(encoding="utf-8"))
+    topic_categories = {topic: category for category, topics in taxonomy.items() for topic in topics}
+    result = _model(CLASSIFY_PROMPT, {"标准主题词表": taxonomy, "对象": fields[1], "场景": fields[2],
+        "行为": fields[3], "结果": fields[4], "检索词": terms}, tokens=3000)
+    items = result.get("items")
+    if not isinstance(items, list) or len(items) != len(terms):
+        raise ValueError("invalid classification count")
+    mapped = {}
+    for item in items:
+        if not isinstance(item, dict):
+            raise ValueError("invalid classification")
+        term = item.get("search_term")
+        topic = item.get("health_topic")
+        if (term not in terms or term in mapped or not isinstance(topic, str)
+                or topic not in topic_categories
+                or item.get("topic_type") not in {"异常", "预防", "待确认"}
+                or item.get("knowledge_type") not in {"问题类", "措施类", "关联类", "待确认"}
+                or item.get("health_topic_category") not in {"观察现象", "风险事件", "疾病与健康状态", "不适用", "待确认"}
+                or item.get("term_type") not in TERM_TYPES):
+            raise ValueError("invalid classification fields")
+        mapped[term] = (topic.strip(), item["topic_type"], item["knowledge_type"], topic_categories[topic], item["term_type"])
+    return mapped
+
+
+def prepare_classifications(topics, workers=4):
+    """Classify each assembled topic before publishing; model errors leave it unclassified."""
+    def process(entry):
+        key, values = entry
+        *fields, terms = values
+        try:
+            return key, classify_terms(fields, terms)
+        except Exception:
+            return key, {}
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        return dict(pool.map(process, topics.items()))
+
+
+def publish(conn, source, extracted, inferred=None):
     """Refresh atomically; concurrent builders must revalidate their source snapshot."""
     topics, links = assemble(source, extracted)
+    inferred = inferred or {}
     with conn.cursor() as cur:
         cur.execute(
             "SELECT GET_LOCK(CONCAT('exp_topics:',LEFT(SHA2(DATABASE(),256),40)),10) AS acquired"
@@ -335,8 +391,8 @@ def publish(conn, source, extracted):
                     "source changed during extraction; rerun with the same cache"
                 )
             # Preserve classifications only when both topic and term are unchanged.
-            cur.execute("SELECT topic_key, search_term, category, term_type, health_issue FROM experience_search_term")
-            classifications = {(r['topic_key'], r['search_term']): (r['category'], r['term_type'], r['health_issue'])
+            cur.execute("SELECT topic_key, search_term, category, term_type, health_issue, health_topic, topic_type, knowledge_type, health_topic_category FROM experience_search_term")
+            classifications = {(r['topic_key'], r['search_term']): (r['category'], r['term_type'], r['health_issue'], r['health_topic'], r['topic_type'], r['knowledge_type'], r['health_topic_category'])
                                for r in cur.fetchall()}
             cur.execute("DELETE FROM experience_topic_source")
             cur.execute("DELETE FROM experience_search_term")
@@ -346,10 +402,11 @@ def publish(conn, source, extracted):
                     (key, *fields),
                 )
                 cur.executemany(
-                    "INSERT INTO experience_search_term (topic_key,position_no,search_term,category,term_type,health_issue) VALUES (%s,%s,%s,%s,%s,%s)",
+                    "INSERT INTO experience_search_term (topic_key,position_no,search_term,category,term_type,health_issue,health_topic,topic_type,knowledge_type,health_topic_category) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
                     [(key, i, t, species_category(fields[0]),
-                      classifications.get((key, t), ('未分类', '待确认', None))[1],
-                      classifications.get((key, t), ('未分类', '待确认', None))[2])
+                      (classifications[(key, t)][1] if (key, t) in classifications else inferred.get(key, {}).get(t, (None, None, None, None, '待确认'))[4]),
+                      classifications.get((key, t), ('未分类', '待确认', None))[2],
+                      *(old or new for old, new in zip(classifications.get((key, t), (None, None, None, None, None, None, None))[3:7], inferred.get(key, {}).get(t, (None, None, None, None)))))
                      for i, t in enumerate(terms, 1)],
                 )
             cur.executemany(
@@ -428,6 +485,9 @@ def list_topics(source_table=None, knowledge_id=None, limit=50, offset=0):
                 "position_no": r["position_no"], "search_term": r["search_term"],
                 "category": r.get("category", "未分类"),
                 "term_type": r.get("term_type", "待确认"),
+                "health_issue": r.get("health_issue"), "health_topic": r.get("health_topic"),
+                "topic_type": r.get("topic_type"), "knowledge_type": r.get("knowledge_type"),
+                "health_topic_category": r.get("health_topic_category"),
             })
         return list(items.values())
 

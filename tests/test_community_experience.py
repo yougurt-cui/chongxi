@@ -96,3 +96,24 @@ def test_species_classification_uses_structured_scope():
 def test_term_type_rejects_invalid_values_before_database_access():
     with pytest.raises(ValueError, match='无效搜索词类型'):
         svc.update_term_type('a' * 64, 1, '猫软便', '未经定义')
+
+
+def test_classification_uses_controlled_topic_and_category(monkeypatch):
+    from services import guardian_conversation_context as context
+    def fake_model(prompt, payload, **kwargs):
+        assert '粪便异味' in payload['标准主题词表']['观察现象']
+        return {'items': [{'search_term': '狗便便臭', 'health_topic': '粪便异味',
+                           'topic_type': '异常', 'knowledge_type': '问题类',
+                           'health_topic_category': '疾病与健康状态', 'term_type': '症状与表现'}]}
+    monkeypatch.setattr(context, '_model', fake_model)
+    result = svc.classify_terms(['[]', '狗', '场景', '', ''], ['狗便便臭'])
+    assert result['狗便便臭'] == ('粪便异味', '异常', '问题类', '观察现象', '症状与表现')
+
+
+def test_classification_rejects_topic_outside_dictionary(monkeypatch):
+    from services import guardian_conversation_context as context
+    monkeypatch.setattr(context, '_model', lambda *a, **k: {'items': [
+        {'search_term': '狗便便臭', 'health_topic': '狗便便臭', 'topic_type': '异常',
+         'knowledge_type': '问题类', 'health_topic_category': '观察现象', 'term_type': '症状与表现'}]})
+    with pytest.raises(ValueError, match='invalid classification'):
+        svc.classify_terms(['[]', '狗', '场景', '', ''], ['狗便便臭'])

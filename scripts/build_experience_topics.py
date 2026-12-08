@@ -18,8 +18,10 @@ if __name__ == "__main__":
         source = service.records(cur)
     extracted = service.prepare(source, args.cache, args.workers)
     if args.apply:
+        topics, _ = service.assemble(source, extracted)
+        inferred = service.prepare_classifications(topics, args.workers)
         with service.store.connect() as conn:
-            report = service.publish(conn, source, extracted)
+            report = service.publish(conn, source, extracted, inferred)
     else:
         topics, links = service.assemble(source, extracted)
         report = {
