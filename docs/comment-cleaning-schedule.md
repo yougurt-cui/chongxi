@@ -17,8 +17,9 @@
 
 ```json
 {
-  "extract_limit": 50,
-  "daily_extract_cap": 2000,
+  "extract_limit": 100,
+  "daily_extract_cap": 0,
+  "poll_interval_seconds": 3,
   "extract_search_keyword": "",
   "extract_skip_existing": true,
   "extract_dry_run": false,
@@ -27,6 +28,9 @@
   "extract_error_cooldown_minutes": 60
 }
 ```
+
+- 老机 `typed_job.py` 支持通过 `EXTRACT_WORKERS` 调整内部并发（默认 `10`，上限 `20`，OpenAI 客户端 `max_retries=2` 处理限流退避），MySQL 写入在主线程串行提交。
+- 定时单元 `chongxi-comment-cleaning.timer` 当前为快档（`OnUnitInactiveSec=15s`），存量清完后 `pending_extract=0` 自动跳过抽取，不再产生模型调用。
 
 - 鉴权令牌默认从 `/etc/chongxi-comment-denoise-api.token` 读取（绝不写入代码、日志或配置文件）。
 - 常用只读排查与预检命令：
