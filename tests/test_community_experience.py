@@ -117,3 +117,30 @@ def test_classification_rejects_topic_outside_dictionary(monkeypatch):
          'knowledge_type': '问题类', 'health_topic_category': '观察现象', 'term_type': '症状与表现'}]})
     with pytest.raises(ValueError, match='invalid classification'):
         svc.classify_terms(['[]', '狗', '场景', '', ''], ['狗便便臭'])
+
+
+def test_question_provenance_collects_multiple_sources_and_deduplicates():
+    class Cursor:
+        def execute(self, sql, params=None):
+            if 'FROM knowledge_import_batch' in sql:
+                self.rows = [{'id': 10, 'task_id': 1, 'question': '问题一'},
+                             {'id': 11, 'task_id': 2, 'question': '问题二'},
+                             {'id': 12, 'task_id': 2, 'question': '问题二'}]
+            elif 'FROM knowledge_point' in sql:
+                self.rows = [{'id': 1, 'sources': '[{"sources":[{"batch_id":10},{"batch_id":11}]}]'}]
+            else:
+                self.rows = [{'id': 2, 'source_task_ids': '[2]'}]
+        def fetchall(self):
+            return self.rows
+    links = [('knowledge_point', 1, 'topic'), ('daily_care_knowledge_point', 2, 'topic')]
+    assert svc.source_questions_for_links(Cursor(), links) == {'topic': ['问题一', '问题二']}
+
+
+def test_question_provenance_fails_closed_for_missing_question():
+    class Cursor:
+        def execute(self, sql, params=None):
+            self.rows = [] if 'knowledge_import_batch' in sql else [{'id': 1, 'sources': '[]'}]
+        def fetchall(self):
+            return self.rows
+    with pytest.raises(ValueError, match='无法追溯'):
+        svc.source_questions_for_links(Cursor(), [('health_knowledge_point', 1, 'topic')])

@@ -36,6 +36,7 @@ DDL = (
        topic_type VARCHAR(32) NULL, health_topic VARCHAR(255) NULL, knowledge_type VARCHAR(32) NULL,
        health_issue VARCHAR(255) NULL COMMENT '关联的健康问题，待确认时为空',
        health_topic_category VARCHAR(32) NULL,
+       source_questions JSON NULL COMMENT '来源采集问题文本数组',
        PRIMARY KEY(topic_key, position_no), UNIQUE KEY uq_term(topic_key,search_term),
        FOREIGN KEY(topic_key) REFERENCES experience_topic(topic_key) ON DELETE CASCADE
        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4""",
@@ -308,8 +309,10 @@ def ensure_term_classification_columns(cur):
     """Add classification fields to existing installations without rewriting terms."""
     cur.execute("""SELECT COLUMN_NAME FROM information_schema.COLUMNS
                    WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='experience_search_term'
-                   AND COLUMN_NAME IN ('category','term_type','health_issue','health_topic','topic_type','knowledge_type','health_topic_category')""")
+                   AND COLUMN_NAME IN ('category','term_type','health_issue','health_topic','topic_type','knowledge_type','health_topic_category','source_questions')""")
     existing = {row['COLUMN_NAME'].lower() for row in cur.fetchall()}
+    if 'source_questions' not in existing:
+        cur.execute("ALTER TABLE experience_search_term ADD COLUMN source_questions JSON NULL COMMENT '来源采集问题文本数组'")
     if 'category' not in existing:
         cur.execute("ALTER TABLE experience_search_term ADD COLUMN category VARCHAR(32) NOT NULL DEFAULT '未分类'")
     if 'term_type' not in existing:
@@ -321,6 +324,53 @@ def ensure_term_classification_columns(cur):
     for name, size in (("health_topic", 255), ("topic_type", 32), ("knowledge_type", 32), ("health_topic_category", 32)):
         if name not in existing:
             cur.execute(f"ALTER TABLE experience_search_term ADD COLUMN {name} VARCHAR({size}) NULL")
+
+
+def source_questions_for_links(cur, links):
+    """Resolve each topic through its knowledge sources to original collection questions."""
+    refs = {}
+    for table, knowledge_id, topic_key in links:
+        if table not in COLUMNS:
+            raise ValueError(f'未知知识来源: {table}')
+        refs.setdefault(table, set()).add(knowledge_id)
+    batch_refs, task_refs = {}, {}
+    for table, ids in refs.items():
+        field = 'source_task_ids' if table == 'daily_care_knowledge_point' else 'sources'
+        marks = ','.join(['%s'] * len(ids))
+        cur.execute(f'SELECT id,{field} FROM {table} WHERE id IN ({marks})', sorted(ids))
+        rows = cur.fetchall()
+        for row in rows:
+            value = parsed(row[field], [])
+            if not isinstance(value, list):
+                raise ValueError(f'来源格式错误: {table}/{row["id"]}')
+            if table == 'daily_care_knowledge_point':
+                task_refs[(table, row['id'])] = value
+            else:
+                entries = ([item for group in value if isinstance(group, dict)
+                            for item in group.get('sources', [])] if table == 'knowledge_point' else value)
+                batch_refs[(table, row['id'])] = [item.get('batch_id') for item in entries
+                    if isinstance(item, dict) and (table != 'solution_knowledge_point' or item.get('review_status') != 'rejected')]
+    cur.execute('SELECT id,task_id,question FROM knowledge_import_batch')
+    batches, tasks = {}, {}
+    for row in cur.fetchall():
+        question = (row['question'] or '').strip()
+        if question:
+            batches[row['id']] = question
+            tasks.setdefault(row['task_id'], set()).add(question)
+    result = {}
+    for table, knowledge_id, topic in links:
+        ref = (table, knowledge_id)
+        if any(batch not in batches for batch in batch_refs.get(ref, [])) or any(
+            task not in tasks for task in task_refs.get(ref, [])
+        ):
+            raise ValueError(f'知识来源包含无法追溯的采集批次: {table}/{knowledge_id}')
+        questions = {batches[batch] for batch in batch_refs.get(ref, []) if batch in batches}
+        for task in task_refs.get(ref, []):
+            questions.update(tasks.get(task, set()))
+        if not questions:
+            raise ValueError(f'知识来源无法追溯采集问题: {table}/{knowledge_id}')
+        result.setdefault(topic, set()).update(questions)
+    return {topic: sorted(questions) for topic, questions in result.items()}
 
 
 CLASSIFY_PROMPT = """根据社区检索词及关联场景、行为和结果，理解每个词的健康主题和检索意图。
@@ -390,6 +440,9 @@ def publish(conn, source, extracted, inferred=None):
                 raise RuntimeError(
                     "source changed during extraction; rerun with the same cache"
                 )
+            questions = source_questions_for_links(cur, links)
+            if set(questions) != set(topics):
+                raise ValueError('存在没有采集问题来源的检索主题')
             # Preserve classifications only when both topic and term are unchanged.
             cur.execute("SELECT topic_key, search_term, category, term_type, health_issue, health_topic, topic_type, knowledge_type, health_topic_category FROM experience_search_term")
             classifications = {(r['topic_key'], r['search_term']): (r['category'], r['term_type'], r['health_issue'], r['health_topic'], r['topic_type'], r['knowledge_type'], r['health_topic_category'])
@@ -402,11 +455,12 @@ def publish(conn, source, extracted, inferred=None):
                     (key, *fields),
                 )
                 cur.executemany(
-                    "INSERT INTO experience_search_term (topic_key,position_no,search_term,category,term_type,health_issue,health_topic,topic_type,knowledge_type,health_topic_category) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                    "INSERT INTO experience_search_term (topic_key,position_no,search_term,category,term_type,health_issue,health_topic,topic_type,knowledge_type,health_topic_category,source_questions) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
                     [(key, i, t, species_category(fields[0]),
                       (classifications[(key, t)][1] if (key, t) in classifications else inferred.get(key, {}).get(t, (None, None, None, None, '待确认'))[4]),
                       classifications.get((key, t), ('未分类', '待确认', None))[2],
-                      *(old or new for old, new in zip(classifications.get((key, t), (None, None, None, None, None, None, None))[3:7], inferred.get(key, {}).get(t, (None, None, None, None)))))
+                      *(old or new for old, new in zip(classifications.get((key, t), (None, None, None, None, None, None, None))[3:7], inferred.get(key, {}).get(t, (None, None, None, None)))),
+                      store.dumps(questions[key]))
                      for i, t in enumerate(terms, 1)],
                 )
             cur.executemany(
@@ -488,6 +542,7 @@ def list_topics(source_table=None, knowledge_id=None, limit=50, offset=0):
                 "health_issue": r.get("health_issue"), "health_topic": r.get("health_topic"),
                 "topic_type": r.get("topic_type"), "knowledge_type": r.get("knowledge_type"),
                 "health_topic_category": r.get("health_topic_category"),
+                "source_questions": parsed(r.get("source_questions"), []),
             })
         return list(items.values())
 
