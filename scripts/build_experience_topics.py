@@ -16,10 +16,11 @@ if __name__ == "__main__":
     args = parser.parse_args()
     with service.store.connect() as conn, conn.cursor() as cur:
         source = service.records(cur)
+        existing = service.existing_classified_terms(cur) if args.apply else set()
     extracted = service.prepare(source, args.cache, args.workers)
     if args.apply:
         topics, _ = service.assemble(source, extracted)
-        inferred = service.prepare_classifications(topics, args.workers)
+        inferred = service.prepare_classifications(topics, args.workers, existing=existing)
         with service.store.connect() as conn:
             report = service.publish(conn, source, extracted, inferred)
     else:

@@ -47,6 +47,58 @@ def digest(data):
     return hashlib.sha256(store.dumps(data).encode()).hexdigest()
 
 
+def source_digest(source):
+    """Deterministic fingerprint of the five consolidated knowledge tables."""
+    ordered = [
+        [table, row_id, source[(table, row_id)]]
+        for table, row_id in sorted(source.keys())
+    ]
+    return digest([VERSION, ordered])
+
+
+def existing_classified_terms(cur):
+    """Return (topic_key, search_term) pairs that already have complete classifications."""
+    try:
+        cur.execute(
+            """SELECT topic_key, search_term
+               FROM experience_search_term
+               WHERE health_topic IS NOT NULL AND TRIM(health_topic) <> ''
+                 AND topic_type IS NOT NULL AND TRIM(topic_type) <> ''
+                 AND knowledge_type IS NOT NULL AND TRIM(knowledge_type) <> ''
+                 AND health_topic_category IS NOT NULL AND TRIM(health_topic_category) <> ''"""
+        )
+        return {(row["topic_key"], row["search_term"]) for row in cur.fetchall()}
+    except Exception as exc:
+        if getattr(exc, "args", None) and exc.args[0] in (1054, 1146):
+            return set()
+        raise
+
+
+def export_search_terms_snapshot(cur):
+    """Export experience_search_term in the exact search_terms.json snapshot schema."""
+    cur.execute(
+        """SELECT topic_key, position_no, search_term, source_questions
+           FROM experience_search_term
+           ORDER BY topic_key, position_no"""
+    )
+    items = []
+    for row in cur.fetchall():
+        topic_key = str(row["topic_key"] or "").strip()
+        search_term = str(row["search_term"] or "").strip()
+        position_no = int(row["position_no"])
+        raw_q = parsed(row.get("source_questions"), [])
+        questions = [str(q).strip() for q in raw_q if isinstance(q, str) and q.strip()] if isinstance(raw_q, list) else []
+        if not topic_key or not search_term or not questions:
+            raise ValueError(f"快照记录缺少必要字段或来源问题: {topic_key}/{position_no}")
+        items.append({
+            "topic_key": topic_key,
+            "position_no": position_no,
+            "search_term": search_term,
+            "source_questions": questions,
+        })
+    return items
+
+
 def norm(text):
     return "".join(
         ch for ch in unicodedata.normalize("NFKC", text).casefold() if ch.isalnum()
@@ -408,15 +460,21 @@ def classify_terms(fields, terms):
     return mapped
 
 
-def prepare_classifications(topics, workers=4):
-    """Classify each assembled topic before publishing; model errors leave it unclassified."""
+def prepare_classifications(topics, workers=4, existing=None):
+    """Classify only new/unclassified terms before publishing; model errors leave them unclassified."""
+    existing_pairs = existing or set()
+
     def process(entry):
         key, values = entry
         *fields, terms = values
+        missing = [term for term in terms if (key, term) not in existing_pairs]
+        if not missing:
+            return key, {}
         try:
-            return key, classify_terms(fields, terms)
+            return key, classify_terms(fields, missing)
         except Exception:
             return key, {}
+
     with ThreadPoolExecutor(max_workers=workers) as pool:
         return dict(pool.map(process, topics.items()))
 

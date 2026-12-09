@@ -1,0 +1,14 @@
+[Unit]
+Description=Incremental build of community experience search terms (req 60/61) and snapshot sync
+After=network-online.target chongxi.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/admin/projects/chongxi
+EnvironmentFile=/home/admin/projects/chongxi/.env
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/home/admin/projects/chongxi/.venv/bin/python -m scripts.run_experience_topics_schedule
+StateDirectory=chongxi-experience-topics
+TimeoutStartSec=30min
+UMask=0077

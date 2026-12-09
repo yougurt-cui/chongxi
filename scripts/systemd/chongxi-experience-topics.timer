@@ -1,0 +1,10 @@
+[Unit]
+Description=Check for new knowledge rows and update experience search terms every 30 minutes
+
+[Timer]
+OnBootSec=3min
+OnUnitInactiveSec=30min
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target
