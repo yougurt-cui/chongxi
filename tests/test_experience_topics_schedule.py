@@ -344,6 +344,7 @@ class ExperienceTopicsScheduleTests(unittest.TestCase):
             self.assertEqual(res['sha256'], sha)
             cmd = run_mock.call_args.args[0]
             self.assertIn('StrictHostKeyChecking=yes', cmd)
+            self.assertIn('IdentitiesOnly=yes', cmd)
             self.assertIn('-i', cmd)
             self.assertIn('/root/.ssh/id_test', cmd)
             self.assertIn('2222', cmd)

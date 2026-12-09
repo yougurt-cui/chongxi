@@ -182,7 +182,7 @@ def sync_snapshot_atomic(cfg: ScheduleConfig, payload: bytes, expected_sha256: s
         '-p', str(cfg.snapshot_ssh_port),
     ]
     if cfg.snapshot_ssh_key.strip():
-        cmd.extend(['-i', cfg.snapshot_ssh_key.strip()])
+        cmd.extend(['-i', cfg.snapshot_ssh_key.strip(), '-o', 'IdentitiesOnly=yes'])
     remote_cmd = (
         f'{shlex.quote(cfg.snapshot_remote_python)} -c '
         f'{shlex.quote(_REMOTE_INSTALL_SCRIPT)} '
