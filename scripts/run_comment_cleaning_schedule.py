@@ -65,6 +65,7 @@ class ScheduleConfig:
     extract_search_keyword: str = ''
     daily_extract_cap: int = 2000
     max_consecutive_failures: int = 3
+    circuit_breaker_min_batch_size: int = 5
     extract_max_error_attempts: int = 2
     extract_error_cooldown_minutes: int = 60
     timezone: str = 'Asia/Shanghai'
@@ -79,6 +80,8 @@ class ScheduleConfig:
             raise ValueError('daily_extract_cap must be a non-negative integer')
         if type(self.max_consecutive_failures) is not int or self.max_consecutive_failures < 1:
             raise ValueError('max_consecutive_failures must be an integer >= 1')
+        if type(self.circuit_breaker_min_batch_size) is not int or self.circuit_breaker_min_batch_size < 1:
+            raise ValueError('circuit_breaker_min_batch_size must be an integer >= 1')
         if type(self.extract_max_error_attempts) is not int or self.extract_max_error_attempts < 0:
             raise ValueError('extract_max_error_attempts must be a non-negative integer')
         if type(self.extract_error_cooldown_minutes) is not int or self.extract_error_cooldown_minutes < 0:
@@ -744,6 +747,19 @@ def run_cycle(
                 total,
             )
             return 0, summary
+        if (
+            extract_status == 'completed_with_errors'
+            and completed == 0
+            and 0 < total < cfg.circuit_breaker_min_batch_size
+        ):
+            LOG.warning(
+                '小批量长尾样本全败，不计入全局熔断 job_id=%s failed=%d total=%d (min_batch=%d)',
+                job_id,
+                failed_count,
+                total,
+                cfg.circuit_breaker_min_batch_size,
+            )
+            return 0, summary
 
         _increment_failure(
             state,
@@ -803,6 +819,7 @@ def main(argv: list[str] | None = None) -> int:
             'extract_search_keyword': cfg.extract_search_keyword,
             'daily_extract_cap': cfg.daily_extract_cap,
             'max_consecutive_failures': cfg.max_consecutive_failures,
+            'circuit_breaker_min_batch_size': cfg.circuit_breaker_min_batch_size,
             'extract_max_error_attempts': cfg.extract_max_error_attempts,
             'extract_error_cooldown_minutes': cfg.extract_error_cooldown_minutes,
         }

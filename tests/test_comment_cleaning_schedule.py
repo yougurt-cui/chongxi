@@ -295,6 +295,23 @@ class CommentCleaningScheduleTests(unittest.TestCase):
         self.assertEqual(report['extract']['status'], 'completed_with_errors')
         self.assertEqual(state.get_int('consecutive_failures'), 0)
 
+    def test_tiny_tail_batch_all_failed_does_not_trip_circuit_breaker(self):
+        cfg = self._cfg(max_consecutive_failures=2, circuit_breaker_min_batch_size=5)
+        state = sched.StateStore(cfg.state_db)
+        state.set('last_denoise_snapshot_sha256', 'aaa111')
+        api = sched.DenoiseApiClient(cfg.api_base, sched.read_token(cfg.token_file))
+        probe = FakeProbe(pending_denoise=0, pending_extract=3)
+        self.server.extract_final_status = 'completed_with_errors'
+        self.server.extract_result = {'completed': 0, 'failed': 3, 'total': 3}
+
+        for _ in range(3):
+            code, report = sched.run_cycle(
+                cfg, api=api, state=state, probe=probe, sleep_fn=lambda _: None, now_fn=self._fixed_now
+            )
+            self.assertEqual(code, 0)
+            self.assertEqual(report['extract']['status'], 'completed_with_errors')
+            self.assertEqual(state.get_int('consecutive_failures'), 0)
+
     def test_dry_run_skips_denoise_post_and_does_not_consume_daily_quota(self):
         cfg = self._cfg(extract_limit=10)
         state = sched.StateStore(cfg.state_db)

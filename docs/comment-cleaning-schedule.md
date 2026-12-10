@@ -30,7 +30,8 @@
 ```
 
 - 老机 `typed_job.py` 支持通过 `EXTRACT_WORKERS` 调整内部并发（默认 `10`，上限 `20`，OpenAI 客户端 `max_retries=2` 处理限流退避），MySQL 写入在主线程串行提交。
-- 定时单元 `chongxi-comment-cleaning.timer` 当前为快档（`OnUnitInactiveSec=15s`），存量清完后 `pending_extract=0` 自动跳过抽取，不再产生模型调用。
+- 定时单元 `chongxi-comment-cleaning.timer` 在存量清完后调回常规增量档（`OnUnitInactiveSec=5min`，每批上限 100 条），有新 CSV 入库时自动去噪并分批标注，无数据时跳过零调用。
+- 熔断器仅对服务级失败或 `total >= circuit_breaker_min_batch_size`（默认 `5`）的整批全败计数，避免收尾或增量阶段零星 1–4 条长尾 `ValueError` 误触全局熔断。
 
 - 鉴权令牌默认从 `/etc/chongxi-comment-denoise-api.token` 读取（绝不写入代码、日志或配置文件）。
 - 常用只读排查与预检命令：
