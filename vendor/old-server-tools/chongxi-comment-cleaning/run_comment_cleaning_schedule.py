@@ -207,6 +207,7 @@ def build_pending_extract_query(
         "d.noise_status = 'keep'",
         'd.source_hash = SHA2(c.comment_text, 256)',
         'EXISTS (SELECT 1 FROM douyin_comment_search_term_map m WHERE m.comment_external_id = c.external_id)',
+        'NOT EXISTS (SELECT 1 FROM douyin_comment_typed_extraction t WHERE t.comment_external_id = c.external_id AND BINARY t.comment_snapshot = BINARY d.clean_text)',
     ]
     args: list[Any] = []
     if search_keyword:

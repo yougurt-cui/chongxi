@@ -4,7 +4,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1] / 'vendor/old-server-tools/chongxi-comment-cleaning'
 sys.path.insert(0, str(ROOT))
-from comment_dedup import choose_winners, decide, history_winners
+from comment_dedup import choose_winners, decide, history_winners, historical_pairs
 
 
 def test_latest_new_duplicate_wins_across_batches():
@@ -34,3 +34,9 @@ def test_normalized_text_dedup_and_original_noise_rules():
     winners = choose_winners(rows, {})
     assert decide(rows[1]['comment_text'], 'old', {}, winners)[3] == 'new'
     assert decide('哈哈哈', 'x', {}, winners)[:2] == ('drop', 'social_only')
+
+
+def test_historical_records_are_identified_without_losing_multiple_events():
+    rows = [dict(comment_snapshot='猫咪吃完以后软便了', comment_external_id='a'),
+            dict(comment_snapshot='猫咪吃完以后软便了', comment_external_id='a')]
+    assert historical_pairs(rows) == {('a', '猫咪吃完以后软便了')}

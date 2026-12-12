@@ -12,7 +12,7 @@ cd /opt/chongxi-comment-cleaning
 结果表：
 - `csv_labeling.douyin_search_term_snapshot`：检索词与来源问题的快照。
 - `csv_labeling.douyin_comment_search_term_map`：通过评论的 `search_keyword` 和快照中的 `search_term` 相等匹配产生的关系。数据库排序规则采用 `utf8mb4_0900_ai_ci`；不是文本包含或语义匹配。
-- `csv_labeling.douyin_comment_denoise`：一条评论一条处理结果，`keep` 是候选，`review` 需复核，`drop` 是规则判定的噪音。保留原评论表；相同归一化文本仅保留一个待标注候选，优先复用已成功抽取的历史评论；未抽取文本按评论日期、入库时间、数据库 ID 依次取最新。其他记录标记为 drop，duplicate_of_external_id 指向代表评论。
+- `csv_labeling.douyin_comment_denoise`：一条评论一条处理结果，`keep` 是候选，`review` 需复核，`drop` 是规则判定的噪音。保留原评论表；相同归一化文本仅保留一个待标注候选，优先复用已成功抽取的历史评论；未抽取文本按评论日期、入库时间、数据库 ID 依次取最新。其他尚未抽取的记录标记为 drop，duplicate_of_external_id 指向代表评论；已有历史结果的去噪记录保持不变。
 
 联查示例：
 

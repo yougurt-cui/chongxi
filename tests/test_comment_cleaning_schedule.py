@@ -385,6 +385,7 @@ class CommentCleaningScheduleTests(unittest.TestCase):
             error_cooldown_minutes=60,
         )
         self.assertNotIn('douyin_comment_typed_extraction_errors', sql_no_skip)
+        self.assertIn('BINARY t.comment_snapshot = BINARY d.clean_text', sql_no_skip)
         self.assertEqual(args_no_skip, [])
 
         sql_no_err, args_no_err = sched.build_pending_extract_query(

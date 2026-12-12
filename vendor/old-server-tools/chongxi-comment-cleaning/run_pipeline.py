@@ -9,7 +9,7 @@ from pathlib import Path
 sys.path.insert(0, '/home/admin/projects/chongxi')
 import pymysql
 from app_config import get_mysql_config
-from comment_dedup import history_winners, choose_winners, decide
+from comment_dedup import history_winners, historical_pairs, choose_winners, decide
 
 DDL = [
 '''CREATE TABLE IF NOT EXISTS csv_labeling.douyin_search_term_snapshot (
@@ -69,12 +69,15 @@ def main():
    # extraction can contain several event rows; its comment is still one result.
    cur.execute("""SELECT comment_snapshot,comment_external_id FROM douyin_comment_typed_extraction
       ORDER BY created_at DESC,run_id DESC,comment_external_id DESC,record_no DESC""")
-   history=history_winners(cur.fetchall())
+   history_rows=cur.fetchall()
+   history=history_winners(history_rows)
+   previous_pairs=historical_pairs(history_rows)
+   del history_rows
    cur.execute("""SELECT c.external_id,c.comment_text FROM douyin_raw_comments c
       WHERE EXISTS (SELECT 1 FROM douyin_comment_search_term_map m WHERE m.comment_external_id=c.external_id)
       ORDER BY c.comment_date DESC,c.ingest_ts DESC,c.id DESC""")
    winners=choose_winners(cur.fetchall(),history)
-   last=''; counts={'keep':0,'review':0,'drop':0}; total=0
+   last=''; counts={'keep':0,'review':0,'drop':0,'historical_unchanged':0}; total=0
    while True:
     cur.execute('''SELECT c.external_id,c.comment_text FROM douyin_raw_comments c
       WHERE c.external_id>%s AND EXISTS (SELECT 1 FROM douyin_comment_search_term_map m WHERE m.comment_external_id=c.external_id)
@@ -85,9 +88,12 @@ def main():
     for row in entries:
      raw=row['comment_text']
      status,reason,clean,duplicate=decide(raw,row['external_id'],history,winners)
+     if (row['external_id'],clean) in previous_pairs:
+      counts['historical_unchanged']+=1
+      continue  # Do not rewrite rows already represented in historical results.
      counts[status]+=1
      output.append((row['external_id'],clean,status,reason,duplicate,hashlib.sha256(raw.encode('utf-8')).hexdigest(),version))
-    cur.executemany('''INSERT INTO douyin_comment_denoise
+    if output: cur.executemany('''INSERT INTO douyin_comment_denoise
        (comment_external_id,clean_text,noise_status,noise_reason,duplicate_of_external_id,source_hash,rule_version)
        VALUES (%s,%s,%s,%s,%s,%s,%s) ON DUPLICATE KEY UPDATE
        clean_text=VALUES(clean_text),noise_status=VALUES(noise_status),noise_reason=VALUES(noise_reason),

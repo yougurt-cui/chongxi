@@ -30,7 +30,8 @@ def execute(job,data,path):
  with pymysql.connect(**cfg) as db,db.cursor() as cur:
   cur.execute(pipeline.DDL);cur.execute(pipeline.FAIL);db.commit()
   clauses=["d.noise_status='keep'",'d.source_hash=SHA2(c.comment_text,256)',
-   'EXISTS (SELECT 1 FROM douyin_comment_search_term_map m WHERE m.comment_external_id=c.external_id)']
+   'EXISTS (SELECT 1 FROM douyin_comment_search_term_map m WHERE m.comment_external_id=c.external_id)',
+   'NOT EXISTS (SELECT 1 FROM douyin_comment_typed_extraction t WHERE t.comment_external_id=c.external_id AND BINARY t.comment_snapshot=BINARY d.clean_text)']
   args=[]
   if params['search_keyword']:
    clauses.append('c.search_keyword=%s');args.append(params['search_keyword'])

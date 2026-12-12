@@ -12,6 +12,12 @@ def history_winners(rows):
     return result
 
 
+
+def historical_pairs(rows):
+    """Keep previously extracted comments' existing denoise rows untouched."""
+    return {(row['comment_external_id'], normalize(row['comment_snapshot'])) for row in rows}
+
+
 def choose_winners(rows, history):
     """Rows sorted by comment date, ingest time and row ID, newest first."""
     result = {}
