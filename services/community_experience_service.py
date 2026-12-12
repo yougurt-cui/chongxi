@@ -492,6 +492,8 @@ def publish(conn, source, extracted, inferred=None):
         try:
             for statement in DDL:
                 cur.execute(statement)
+            from services.experience_csv_reconcile_service import REGISTRY_DDL, restore_external
+            cur.execute(REGISTRY_DDL)
             ensure_term_classification_columns(cur)
             conn.commit()
             if records(cur) != source:
@@ -525,8 +527,10 @@ def publish(conn, source, extracted, inferred=None):
                 "INSERT INTO experience_topic_source VALUES (%s,%s,%s,%s)",
                 [(*ref, store.dumps(quotes)) for ref, quotes in links.items()],
             )
+            restore_external(cur)
             cur.execute(
-                "DELETE t FROM experience_topic t LEFT JOIN experience_topic_source s USING(topic_key) WHERE s.topic_key IS NULL"
+                "DELETE t FROM experience_topic t LEFT JOIN experience_topic_source s USING(topic_key) "
+                "LEFT JOIN experience_external_terms e USING(topic_key) WHERE s.topic_key IS NULL AND e.topic_key IS NULL"
             )
             conn.commit()
         except Exception:
