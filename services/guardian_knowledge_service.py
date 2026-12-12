@@ -144,10 +144,19 @@ def load_context(user_id, pet_id, *, question=None):
 
 def question_text(message, previous):
     query = message[:600]
-    if previous and len(message) < 35 and re.match(r'那|它|这个|这种|还要|还有|然后|需要多久|怎么做|为什么', message):
+    if previous and len(message) < 35:
         new_topics = {topic for topic, words in TOPIC_TERMS.items() if any(word in message for word in words)}
-        if not new_topics or new_topics.intersection(previous.get('topics') or []):
-            query = (previous.get('query', '')[:300] + ' ' + message)[:600]
+        old_topics = set(previous.get('topics') or [])
+        followup = re.match(r'那|它|这个|这种|还要|还有|然后|需要多久|怎么做|为什么', message)
+        previous_query = previous.get('query', '')
+        stage = re.search(r'幼猫|幼犬|幼狗|成猫|成犬|成年猫|成年犬|老年猫|老年犬', previous_query)
+        explicit_subject = re.search(r'幼猫|幼犬|幼狗|成猫|成犬|成年猫|成年犬|老年猫|老年犬|猫|狗|犬', message)
+        # A same-topic follow-up inherits only the explicit life stage, not the entire earlier question.
+        inherit_stage = stage and not explicit_subject and bool(new_topics.intersection(old_topics))
+        if followup and (not new_topics or new_topics.intersection(old_topics)):
+            query = (previous_query[:300] + ' ' + message)[:600]
+        elif inherit_stage:
+            query = (stage.group(0) + ' ' + message)[:600]
     return query
 
 
@@ -275,13 +284,31 @@ def _guide_content(row):
 
 def retrieve(plan):
     from services.guardian_point_knowledge import retrieve as retrieve_points
+    from services import guardian_kb_router
+    base = guardian_kb_router.route(plan.get('query', ''))
+    if base in ('nutrition', 'selection'):
+        result = retrieve_points(plan, knowledge_base=base)
+        result['knowledge_base'] = base
+        return result
+    if base:
+        result = guardian_kb_router.retrieve(plan, base)
+        # A product question may also be covered by a solution scenario. Keep
+        # table identity with each candidate; never merge ids across tables.
+        if base == 'daily_care' and guardian_kb_router.knowledge_need(plan.get('query', '')) == 'product':
+            secondary = guardian_kb_router.retrieve(plan, 'solution')
+            result['items'].extend(secondary.get('items', []))
+            if result['items']:
+                result['status'] = 'matched'
+            elif secondary.get('status') == 'unavailable':
+                result['status'] = 'unavailable'
+        return result
     return retrieve_points(plan)
 
 
 def structured_answer(message, context, plan, retrieval):
     rows = retrieval['items']
     # Historical chat metadata may still contain the former summary table name.
-    point_tables = {'knowledge_point', 'knowledge_point_source_detail', 'knowledge_point_source'}
+    point_tables = {'knowledge_point', 'knowledge_point_source_detail', 'knowledge_point_source', 'daily_care_knowledge_point', 'behavior_knowledge_point', 'solution_knowledge_point'}
     point_source = retrieval.get('source_table') in point_tables or any(r.get('source_table') in point_tables for r in rows)
     if not rows:
         text_reply = ('本地养宠资料暂时无法读取，请稍后重试。' if retrieval['status'] == 'unavailable' else
@@ -300,7 +327,7 @@ def structured_answer(message, context, plan, retrieval):
             options = {'extra_body': {'thinking': {'type': 'disabled'}}} if cfg.get('provider') == 'deepseek' else {}
             client = OpenAI(api_key=cfg['api_key'], base_url=cfg['base_url'], timeout=14, max_retries=0)
             deadline = time.monotonic() + 22
-            messages = [{'role': 'system', 'content': cards.POINT_SYSTEM if point_source else cards.SYSTEM},
+            messages = [{'role': 'system', 'content': (cards.UNREFERENCED_ROUTED_SYSTEM if retrieval.get('knowledge_base') else cards.POINT_SYSTEM) if point_source else cards.SYSTEM},
                         {'role': 'user', 'content': json.dumps(payload, ensure_ascii=False, default=str)}]
             for attempt in range(2):
                 response = client.chat.completions.create(
@@ -310,10 +337,13 @@ def structured_answer(message, context, plan, retrieval):
                 raw = response.choices[0].message.content
                 try:
                     parsed = json.loads(raw)
-                    data, used_ids = cards.validate(parsed, rows, UNSAFE_SOURCE, UNVERIFIED_MEDICAL)
-                    if point_source:
-                        cards.validate_points(data, parsed, rows)
-                        retrieval['conflicts'] = parsed.get('conflicts', [])
+                    if retrieval.get('knowledge_base'):
+                        data, used_ids = cards.validate_unreferenced(parsed, rows, UNSAFE_SOURCE, UNVERIFIED_MEDICAL)
+                    else:
+                        data, used_ids = cards.validate(parsed, rows, UNSAFE_SOURCE, UNVERIFIED_MEDICAL)
+                        if point_source:
+                            cards.validate_points(data, parsed, rows)
+                            retrieval['conflicts'] = parsed.get('conflicts', [])
                     break
                 except (ValueError, TypeError, KeyError, AttributeError) as exc:
                     if attempt or deadline - time.monotonic() < 2:
@@ -321,8 +351,8 @@ def structured_answer(message, context, plan, retrieval):
                     # One bounded format repair, using the same evidence and validation rules.
                     reason = str(exc) if type(exc) is ValueError else 'invalid JSON card schema'
                     messages.extend([{'role': 'assistant', 'content': raw}, {'role': 'user', 'content':
-                        '格式校验未通过：' + reason + '。请修正并重新返回完整JSON；每个事实段须有真实行号引用，'
-                        'content必须是字符串，结论不超过60字，不新增或补猜事实。'}])
+                        '格式校验未通过：' + reason + ('。请修正并重新返回完整JSON；不需要引用或来源编号，' if retrieval.get('knowledge_base') else '。请修正并重新返回完整JSON；每个事实段须有真实行号引用，')
+                        + 'content必须是字符串，结论不超过60字，不新增或补猜事实。'}])
             mode = 'model_structured_answer'
             if not data:
                 data = [cards.card('conclusion', '现有相关资料还不足以回答这个问题。请补充具体场景，我再帮你查找适用资料。')]
@@ -341,7 +371,7 @@ def structured_answer(message, context, plan, retrieval):
     note = cards.REVIEW_NOTE if any(row['evidence_status'] != '专业已验证' or row['status'] == '待审核' for row in used) else ''
     if point_source:
         from services.guardian_point_knowledge import REVIEW_NOTE
-        note = REVIEW_NOTE if used_ids else ''
+        note = REVIEW_NOTE if used_ids or (retrieval.get('knowledge_base') and mode == 'model_structured_answer') else ''
     return cards.plain_text(data, note), mode, used_ids, data, note
 
 
@@ -453,20 +483,28 @@ def handle_question(user_id, conversation, message, state, *, report_scene=None,
         elif mode == 'scope_limited':
             data = [cards.card('conclusion', '现有资料不足以可靠回答这个具体问题。涉及健康或用药时，请向兽医确认。')]
             reply = cards.plain_text(data)
+    if mode == 'synthesis_unavailable' and retrieval.get('knowledge_base'):
+        advice, fallback_mode = gap_answer(message, plan, deadline - time.monotonic()) if allow_general else (None, 'scope_limited')
+        if advice:
+            data, used_ids, note, mode = advice, [], 'AI 通用养宠建议', fallback_mode
+            reply = cards.plain_text(data, note)
     state.update(primary_intent=consultation, secondary_intent=None, current_step=None,
                  missing_slots=[], followup_count=0, turn_count=state['turn_count'] + 1)
     state['slots'][STATE_KEY] = {'query': plan['query'], 'topics': plan['topics'], 'pet_id': conversation['pet_id'],
                                'turn_no': state['turn_count'], 'external_subject': external_subject,
-                               'source_table': 'knowledge_point_source_detail', 'knowledge_ids': used_ids, 'point_ids': used_ids}
+                               'source_table': retrieval.get('source_table', 'knowledge_point_source_detail'), 'knowledge_ids': used_ids, 'point_ids': used_ids}
     response = {'response_type': 'text', 'reply': reply, 'result': {
         'intent': consultation, 'pipeline': 'knowledge_qa', 'turn_no': state['turn_count'], 'sequence_no': 1,
         'data': data,
         'knowledge_qa': {'version': 3, 'review_note': note, 'status': status, **gap, 'generation_source': mode,
                          'query': plan['query'], 'topics': plan['topics'], 'knowledge_ids': used_ids,
-                         'guide_ids': [], 'point_ids': used_ids, 'source_table': 'knowledge_point_source_detail',
+                         'guide_ids': [], 'point_ids': used_ids, 'source_table': retrieval.get('source_table', 'knowledge_point_source_detail'),
+                         'knowledge_base': retrieval.get('knowledge_base'),
                          'candidate_point_ids': [r['id'] for r in retrieval['items']],
+                         'knowledge_need': retrieval.get('knowledge_need'),
+                         'candidate_fields': [{'source_table': r.get('source_table'), 'id': r['id'], 'fields': r.get('fields_used', [])} for r in retrieval['items']],
                          'conflicts': retrieval.get('conflicts', []) if mode == 'model_structured_answer' else [],
-                         'sources': [{key: row.get(key) for key in ('id', 'topic', 'subtopic', 'evidence_status', 'status', 'source_provider', 'source_model', 'batch_id', 'task_id', 'original_condition', 'duplicate_point_ids')}
+                         'sources': [{key: row.get(key) for key in ('id', 'topic', 'subtopic', 'evidence_status', 'status', 'source_provider', 'source_model', 'batch_id', 'task_id', 'original_condition', 'duplicate_point_ids', 'source_table', 'source_task_ids', 'review_status')}
                                      for row in retrieval['items'] if row['id'] in used_ids],
                          'context_status': {'diet': context['diet_history_status'], 'health': context['health_anomalies']['status']}}},
         'disclaimer': 'AI内容仅供参考，不能替代兽医诊断'}

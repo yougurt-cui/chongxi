@@ -50,7 +50,7 @@ def health_rows(species, issues=None):
             h.evidence_status,h.review_status FROM {db}.health_knowledge_point_detail h
             JOIN {db}.knowledge_import_batch b ON b.id=h.batch_id AND b.provider=h.source_provider
             WHERE b.status='success' AND h.species_code=%s
-              AND h.review_status IN ('pending','approved','reviewed') {where}
+              {where}
             ORDER BY h.id DESC LIMIT 120''', params)
         rows = cur.fetchall()
     for row in rows:

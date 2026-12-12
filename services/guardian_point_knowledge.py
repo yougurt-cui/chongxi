@@ -139,7 +139,7 @@ def applicable(row, pet, stages):
     return True
 
 
-def retrieve(plan):
+def retrieve(plan, knowledge_base=None):
     from services import guardian_knowledge_service as qa
     if not plan.get('terms'):
         return {'status': 'no_match', 'items': [], 'source_table': SOURCE_TABLE}
@@ -187,8 +187,9 @@ def retrieve(plan):
                   AND JSON_UNQUOTE(JSON_EXTRACT(k.standardization_meta,'$.status'))='success'
                   AND k.species_code=%s AND k.breed_code IN (%s,%s)
                   AND k.category_code <> 'product_goods'
+                  {"AND b.knowledge_base=%s" if knowledge_base else ""}
                 HAVING relevance>0 ORDER BY relevance DESC,k.id DESC LIMIT 240''',
-                [*values, pet['animal_type'], 'all_' + pet['animal_type'], pet.get('breed_code') or ''])
+                [*values, pet['animal_type'], 'all_' + pet['animal_type'], pet.get('breed_code') or '', *([knowledge_base] if knowledge_base else [])])
             rows = cur.fetchall()
         selected, seen = [], {}
         for row in rows:
