@@ -1,0 +1,20 @@
+[
+  {
+    "search_term": "演示猫驱虫用品",
+    "category": "猫",
+    "health_topic": "日常驱虫",
+    "source_questions": [
+      "猫咪驱虫频率是多少？"
+    ]
+  },
+  {
+    "search_term": "演示猫驱虫频率",
+    "category": "猫",
+    "health_topic": "日常驱虫",
+    "source_questions": [
+      "猫咪驱虫频率是多少？",
+      "幼猫驱虫最早适用年龄是多少？",
+      "驱虫操作顺序是什么？"
+    ]
+  }
+]
