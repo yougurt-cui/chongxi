@@ -37,6 +37,7 @@ DDL = (
        health_issue VARCHAR(255) NULL COMMENT '关联的健康问题，待确认时为空',
        health_topic_category VARCHAR(32) NULL,
        source_questions JSON NULL COMMENT '来源采集问题文本数组',
+       source_kind VARCHAR(32) NOT NULL DEFAULT 'existing', source_created_at DATETIME NULL,
        PRIMARY KEY(topic_key, position_no), UNIQUE KEY uq_term(topic_key,search_term),
        FOREIGN KEY(topic_key) REFERENCES experience_topic(topic_key) ON DELETE CASCADE
        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4""",
@@ -361,8 +362,12 @@ def ensure_term_classification_columns(cur):
     """Add classification fields to existing installations without rewriting terms."""
     cur.execute("""SELECT COLUMN_NAME FROM information_schema.COLUMNS
                    WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='experience_search_term'
-                   AND COLUMN_NAME IN ('category','term_type','health_issue','health_topic','topic_type','knowledge_type','health_topic_category','source_questions')""")
+                   AND COLUMN_NAME IN ('category','term_type','health_issue','health_topic','topic_type','knowledge_type','health_topic_category','source_questions','source_kind','source_created_at')""")
     existing = {row['COLUMN_NAME'].lower() for row in cur.fetchall()}
+    if 'source_kind' not in existing:
+        cur.execute("ALTER TABLE experience_search_term ADD COLUMN source_kind VARCHAR(32) NOT NULL DEFAULT 'existing'")
+    if 'source_created_at' not in existing:
+        cur.execute("ALTER TABLE experience_search_term ADD COLUMN source_created_at DATETIME NULL")
     if 'source_questions' not in existing:
         cur.execute("ALTER TABLE experience_search_term ADD COLUMN source_questions JSON NULL COMMENT '来源采集问题文本数组'")
     if 'category' not in existing:
@@ -492,8 +497,6 @@ def publish(conn, source, extracted, inferred=None):
         try:
             for statement in DDL:
                 cur.execute(statement)
-            from services.experience_csv_reconcile_service import REGISTRY_DDL, restore_external
-            cur.execute(REGISTRY_DDL)
             ensure_term_classification_columns(cur)
             conn.commit()
             if records(cur) != source:
@@ -508,14 +511,14 @@ def publish(conn, source, extracted, inferred=None):
             classifications = {(r['topic_key'], r['search_term']): (r['category'], r['term_type'], r['health_issue'], r['health_topic'], r['topic_type'], r['knowledge_type'], r['health_topic_category'])
                                for r in cur.fetchall()}
             cur.execute("DELETE FROM experience_topic_source")
-            cur.execute("DELETE FROM experience_search_term")
+            cur.execute("DELETE FROM experience_search_term WHERE source_kind NOT IN ('csv_keyword','old_snapshot')")
             for key, (*fields, terms) in topics.items():
                 cur.execute(
                     "INSERT INTO experience_topic VALUES (%s,%s,%s,%s,%s,%s) ON DUPLICATE KEY UPDATE object_name=VALUES(object_name),scenario=VALUES(scenario),behavior=VALUES(behavior),result_text=VALUES(result_text)",
                     (key, *fields),
                 )
                 cur.executemany(
-                    "INSERT INTO experience_search_term (topic_key,position_no,search_term,category,term_type,health_issue,health_topic,topic_type,knowledge_type,health_topic_category,source_questions) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                    "INSERT INTO experience_search_term (topic_key,position_no,search_term,category,term_type,health_issue,health_topic,topic_type,knowledge_type,health_topic_category,source_questions,source_kind) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'generated')",
                     [(key, i, t, species_category(fields[0]),
                       (classifications[(key, t)][1] if (key, t) in classifications else inferred.get(key, {}).get(t, (None, None, None, None, '待确认'))[4]),
                       classifications.get((key, t), ('未分类', '待确认', None))[2],
@@ -527,10 +530,9 @@ def publish(conn, source, extracted, inferred=None):
                 "INSERT INTO experience_topic_source VALUES (%s,%s,%s,%s)",
                 [(*ref, store.dumps(quotes)) for ref, quotes in links.items()],
             )
-            restore_external(cur)
             cur.execute(
                 "DELETE t FROM experience_topic t LEFT JOIN experience_topic_source s USING(topic_key) "
-                "LEFT JOIN experience_external_terms e USING(topic_key) WHERE s.topic_key IS NULL AND e.topic_key IS NULL"
+                "LEFT JOIN experience_search_term e USING(topic_key) WHERE s.topic_key IS NULL AND e.topic_key IS NULL"
             )
             conn.commit()
         except Exception:
@@ -546,6 +548,25 @@ def publish(conn, source, extracted, inferred=None):
         "source_links": len(links),
         "terms": 5 * len(topics),
     }
+
+
+
+def classify_external_terms():
+    """Periodically retry CSV terms left incomplete by transient model failures."""
+    from services.experience_csv_reconcile_service import classify_pending_csv
+    with store.connect() as conn, conn.cursor() as cur:
+        cur.execute("SELECT GET_LOCK(CONCAT('exp_topics:',LEFT(SHA2(DATABASE(),256),40)),10) AS acquired")
+        if cur.fetchone()['acquired'] != 1:
+            raise RuntimeError('experience topic refresh busy')
+        try:
+            result = classify_pending_csv(cur)
+            conn.commit()
+            return result
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            cur.execute("SELECT RELEASE_LOCK(CONCAT('exp_topics:',LEFT(SHA2(DATABASE(),256),40)))")
 
 
 def list_topics(source_table=None, knowledge_id=None, limit=50, offset=0):

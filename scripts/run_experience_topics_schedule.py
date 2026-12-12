@@ -346,6 +346,15 @@ def run_cycle(
                 LOG.error('检索词增量构建失败: %s', exc)
                 return 1, summary
 
+        # Retry CSV classifications independently even when the knowledge source is unchanged.
+        classify = getattr(service, 'classify_external_terms', None)
+        if classify is not None and not dry_run:
+            try:
+                summary['csv_classification'] = classify()
+            except Exception as exc:
+                LOG.warning('CSV 检索词分类暂未完成，将在下轮重试: %s', type(exc).__name__)
+                summary['csv_classification'] = {'status': 'retry'}
+
         # Stage 2: Sync search_terms.json snapshot to the data-cleaning server when changed
         if not cfg.sync_snapshot_enabled or skip_sync:
             summary['snapshot_sync'] = {'action': 'disabled'}

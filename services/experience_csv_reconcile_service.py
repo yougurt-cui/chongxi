@@ -11,13 +11,6 @@ import subprocess
 from scripts import run_experience_topics_schedule as schedule
 from services import community_experience_service as experience
 
-REGISTRY_DDL = '''CREATE TABLE IF NOT EXISTS experience_external_terms (
- topic_key CHAR(64) NOT NULL PRIMARY KEY, search_term VARCHAR(255) NOT NULL,
- source_questions JSON NOT NULL, source_kind VARCHAR(32) NOT NULL,
- created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
- KEY idx_external_search_term(search_term)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci'''
-
 # Read the old snapshot before replacing it, and use only already-imported CSV
 # comments without any successful extraction. Existing results are never modified.
 REMOTE_READ = r'''
@@ -80,27 +73,42 @@ def insert_external(cur, term, questions, source_kind):
     if cur.fetchone():
         return False
     key = canonical_external_key(term)
-    cur.execute('INSERT IGNORE INTO experience_external_terms (topic_key,search_term,source_questions,source_kind) VALUES (%s,%s,%s,%s)',
+    cur.execute('INSERT INTO experience_topic (topic_key,object_scope,object_name,scenario,behavior,result_text) VALUES (%s,%s,%s,%s,%s,%s) ON DUPLICATE KEY UPDATE topic_key=topic_key',
+                (key, experience.store.dumps(['unknown','all','all_stages']), '待确认', '', '', ''))
+    cur.execute('INSERT IGNORE INTO experience_search_term (topic_key,position_no,search_term,source_questions,source_kind,source_created_at) VALUES (%s,1,%s,%s,%s,NOW())',
                 (key, term, experience.store.dumps(questions), source_kind))
-    restore_external(cur, only_key=key)
     return True
 
 
-def restore_external(cur, only_key=None):
-    """Restore externally sourced terms after the generated topic rebuild."""
-    sql = 'SELECT topic_key,search_term,source_questions FROM experience_external_terms'
-    args = ()
-    if only_key:
-        sql += ' WHERE topic_key=%s'; args = (only_key,)
-    cur.execute(sql, args)
-    for row in cur.fetchall():
-        cur.execute('SELECT topic_key FROM experience_search_term WHERE search_term=%s LIMIT 1', (row['search_term'],))
-        if cur.fetchone():
-            continue
-        cur.execute('INSERT INTO experience_topic (topic_key,object_scope,object_name,scenario,behavior,result_text) VALUES (%s,%s,%s,%s,%s,%s) ON DUPLICATE KEY UPDATE topic_key=topic_key',
-                    (row['topic_key'], experience.store.dumps(['unknown','all','all_stages']), '待确认', '', '', ''))
-        cur.execute('INSERT IGNORE INTO experience_search_term (topic_key,position_no,search_term,source_questions) VALUES (%s,1,%s,%s)',
-                    (row['topic_key'], row['search_term'], row['source_questions']))
+def classify_pending_csv(cur):
+    """Use the same validated classifier as generated terms; keep failures retryable."""
+    cur.execute("""SELECT topic_key, search_term FROM experience_search_term
+        WHERE source_kind='csv_keyword' AND (health_topic IS NULL OR topic_type IS NULL
+        OR knowledge_type IS NULL OR health_topic_category IS NULL) ORDER BY topic_key""")
+    rows = list(cur.fetchall())
+    completed = 0
+    failures = []
+    for offset in range(0, len(rows), 5):
+        batch = rows[offset:offset + 5]
+        try:
+            results = experience.classify_terms(['[]', '待确认', '', '', ''], [r['search_term'] for r in batch])
+            for row in batch:
+                term = row['search_term']
+                topic, topic_type, knowledge_type, topic_category, term_type = results[term]
+                is_cat = '猫' in term or '喵' in term
+                is_dog = '狗' in term or '犬' in term
+                category = '猫' if is_cat and not is_dog else '狗' if is_dog and not is_cat else '未分类'
+                cur.execute("""UPDATE experience_search_term SET
+                  category=CASE WHEN category='未分类' THEN %s ELSE category END,
+                  term_type=CASE WHEN term_type='待确认' THEN %s ELSE term_type END,
+                  health_topic=COALESCE(health_topic,%s),topic_type=COALESCE(topic_type,%s),
+                  knowledge_type=COALESCE(knowledge_type,%s),health_topic_category=COALESCE(health_topic_category,%s)
+                  WHERE topic_key=%s AND source_kind='csv_keyword'""",
+                  (category, term_type, topic, topic_type, knowledge_type, topic_category, row['topic_key']))
+                completed += 1
+        except Exception as exc:
+            failures.append(type(exc).__name__)
+    return {'pending':len(rows), 'classified':completed, 'failed_batches':len(failures)}
 
 
 def _export(conn):
@@ -153,7 +161,7 @@ def reconcile(dry_run=False, filename=None):
                     raise ValueError('新服务器检索词表为空，不覆盖旧快照')
                 # DDL is only allowed in a real run: MySQL DDL commits transactions.
                 if not dry_run:
-                    cur.execute(REGISTRY_DDL); db.commit()
+                    experience.ensure_term_classification_columns(cur); db.commit()
                     first_sync = _sync(cfg, initial)
                 else:
                     first_sync = {'action':'dry_run'}
@@ -176,16 +184,17 @@ def reconcile(dry_run=False, filename=None):
                         old_added += insert_external(cur, row['search_term'], row.get('source_questions') or [], 'old_snapshot')
                     for row in missing:
                         csv_added += insert_external(cur, row['search_keyword'], [row['search_keyword']], 'csv_keyword')
+                    classification = classify_pending_csv(cur)
                     db.commit()
                     final = _export(db)
                     final_sync = _sync(cfg, final)
                     recovery.unlink(missing_ok=True)
                 else:
-                    db.rollback(); final_sync = {'action':'dry_run'}
+                    db.rollback(); final_sync = {'action':'dry_run'}; classification = {'action':'dry_run'}
                 return {'ok':True,'dry_run':dry_run,'pending_comments':sum(int(x['pending_comments']) for x in pending),
                         'files':old['files'],'pending_terms':len(pending),'matched_terms':len(matched),'missing_terms':missing,
                         'old_missing_rows':len(old_missing),'old_added':old_added,'csv_added':csv_added,
-                        'initial_snapshot':first_sync,'final_snapshot':final_sync}
+                        'initial_snapshot':first_sync,'final_snapshot':final_sync,'classification':classification}
             except Exception:
                 db.rollback()
                 raise
