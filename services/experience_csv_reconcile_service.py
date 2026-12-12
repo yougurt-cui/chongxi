@@ -29,7 +29,8 @@ from app_config import get_mysql_config
 p=Path('/opt/chongxi-comment-cleaning/search_terms.json')
 snapshot=json.loads(p.read_text(encoding='utf-8'))
 cfg=get_mysql_config(database='csv_labeling');cfg.update(cursorclass=pymysql.cursors.DictCursor,connect_timeout=10,read_timeout=90)
-files=sorted(p.name for p in Path('/home/admin/data/chongxi/douyin_csv').glob('search_comments_*.csv') if p.is_file())
+filename=sys.argv[1] if len(sys.argv)>1 else ''
+files=[filename] if filename else sorted(p.name for p in Path('/home/admin/data/chongxi/douyin_csv').glob('search_comments_*.csv') if p.is_file())
 if not files: raise ValueError('旧服务器评论 CSV 目录没有文件')
 with pymysql.connect(**cfg) as db, db.cursor() as cur:
  marks=','.join(['%s']*len(files))
@@ -43,14 +44,17 @@ print(json.dumps({'snapshot':snapshot,'pending':rows,'files':files},ensure_ascii
 '''
 
 
-def read_old_server(cfg):
+def read_old_server(cfg, filename=None):
     if not cfg.snapshot_target_host.strip():
         raise ValueError('旧服务器未配置')
     cmd = ['ssh', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
            '-o', 'ConnectTimeout=15', '-p', str(cfg.snapshot_ssh_port)]
     if cfg.snapshot_ssh_key.strip():
         cmd += ['-i', cfg.snapshot_ssh_key.strip(), '-o', 'IdentitiesOnly=yes']
-    cmd += [cfg.snapshot_target_host, f'{shlex.quote(cfg.snapshot_remote_python)} -c {shlex.quote(REMOTE_READ)}']
+    remote_cmd = f'{shlex.quote(cfg.snapshot_remote_python)} -c {shlex.quote(REMOTE_READ)}'
+    if filename:
+        remote_cmd += ' ' + shlex.quote(filename)
+    cmd += [cfg.snapshot_target_host, remote_cmd]
     p = subprocess.run(cmd, capture_output=True, timeout=120, check=False)
     if p.returncode:
         raise RuntimeError('无法读取旧服务器待处理评论和快照')
@@ -109,7 +113,12 @@ def _sync(cfg, items):
     return schedule.sync_snapshot_atomic(cfg, data, sha)
 
 
-def reconcile(dry_run=False):
+def reconcile(dry_run=False, filename=None):
+    if filename is not None:
+        from services.cloud_douyin_pull_service import validate_filename
+        validate_filename(filename)
+        if not filename.startswith('search_comments_'):
+            raise ValueError('仅支持评论 CSV')
     cfg = schedule.load_config()
     cfg.lock_file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with cfg.lock_file.open('a') as lock:
@@ -117,7 +126,7 @@ def reconcile(dry_run=False):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise RuntimeError('检索词同步任务正在运行') from exc
-        old = read_old_server(cfg)
+        old = read_old_server(cfg, filename)
         pending = old['pending']
         # Preserve the pre-replacement snapshot across a crash or failed sync.
         recovery = cfg.state_db.parent / 'reconcile-old-snapshot.json'

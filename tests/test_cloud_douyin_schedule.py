@@ -30,7 +30,7 @@ class ScheduleTests(unittest.TestCase):
 
     def test_new_changed_and_busy_files_and_persistent_checkpoint(self):
         manifest = {POST: version(POST), COMMENT: version(COMMENT, ready=False)}
-        with patch.object(scheduler, 'source_manifest', return_value=manifest), patch.object(scheduler, 'import_file') as send:
+        with patch.object(scheduler, 'source_manifest', return_value=manifest), patch.object(scheduler, 'reconcile_file', return_value={'ok': True}), patch.object(scheduler, 'import_file') as send:
             self.assertTrue(scheduler.poll(self.state))
             self.assertTrue(scheduler.poll(self.state))
             send.assert_called_once_with(POST)
@@ -41,12 +41,35 @@ class ScheduleTests(unittest.TestCase):
 
     def test_failed_file_retries_and_does_not_block_other_files(self):
         manifest = {POST: version(POST), COMMENT: version(COMMENT)}
-        with patch.object(scheduler, 'source_manifest', return_value=manifest), patch.object(
+        with patch.object(scheduler, 'source_manifest', return_value=manifest), patch.object(scheduler, 'reconcile_file', return_value={'ok': True}), patch.object(
             scheduler, 'import_file', side_effect=[RuntimeError('busy'), {}, {}]
         ) as send:
             self.assertFalse(scheduler.poll(self.state))
             self.assertTrue(scheduler.poll(self.state))
             self.assertEqual([c.args[0] for c in send.call_args_list], [POST, COMMENT, POST])
+
+    def test_reconcile_failure_is_retried_without_reimport(self):
+        manifest = {COMMENT: version(COMMENT)}
+        with patch.object(scheduler, 'source_manifest', return_value=manifest), patch.object(
+            scheduler, 'import_file', return_value={}
+        ) as imported, patch.object(scheduler, 'reconcile_file', side_effect=[RuntimeError('busy'), {'ok': True}]) as sync:
+            self.assertFalse(scheduler.poll(self.state))
+            self.assertTrue(scheduler.poll(self.state))
+            imported.assert_called_once_with(COMMENT)
+            self.assertEqual(sync.call_count, 2)
+
+    def test_reconcile_retries_even_when_source_is_offline(self):
+        manifest = {COMMENT: version(COMMENT)}
+        with patch.object(scheduler, 'source_manifest', return_value=manifest), patch.object(
+            scheduler, 'import_file', return_value={}
+        ), patch.object(scheduler, 'reconcile_file', side_effect=RuntimeError('busy')):
+            self.assertFalse(scheduler.poll(self.state))
+        with patch.object(scheduler, 'source_manifest', side_effect=RuntimeError('offline')), patch.object(
+            scheduler, 'reconcile_file', return_value={'ok': True}
+        ) as sync:
+            with self.assertRaises(RuntimeError):
+                scheduler.poll(self.state)
+            sync.assert_called_once_with(COMMENT)
 
     def test_offline_source_leaves_checkpoint_untouched(self):
         with patch.object(scheduler, 'source_manifest', side_effect=RuntimeError('offline')):
@@ -104,8 +127,8 @@ class ImportTests(unittest.TestCase):
             with zipfile.ZipFile(buf, 'w') as archive:
                 archive.writestr(POST, 'aweme_id,title\n12345,test\n')
             output.write_bytes(base64.b64encode(buf.getvalue()))
-        with patch.object(source, '_read_windows', side_effect=transfer), patch.object(source, 'collect_consumer_comments') as collect:
-            collect.return_value = {'results': {'douyin_contents': {'inserted_rows': 1}}}
+        with patch.object(source, '_read_windows', side_effect=transfer), patch.object(source, '_import_on_destination') as collect:
+            collect.return_value = {'ok': True, 'dry_run': False, 'files': 1, 'prepared_comments': 0, 'prepared_contents': 1, 'results': {'douyin_contents': {'inserted_rows': 1}}}
             response = self.client.post(self.url, headers=self.headers, json={'filename': POST})
             self.assertEqual(response.status_code, 200, response.json)
             self.assertEqual(response.json['prepared_contents'], 1)

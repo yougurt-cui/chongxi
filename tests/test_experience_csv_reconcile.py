@@ -71,10 +71,17 @@ def test_endpoint_requires_admin_and_validates_request(monkeypatch):
     from api.db_sync_api import db_sync_api
     app = Flask(__name__); app.secret_key = 'test'; app.register_blueprint(db_sync_api)
     monkeypatch.setenv('MINIPROGRAM_ADMIN_TOKEN', 'test-token')
-    monkeypatch.setattr(service, 'reconcile', lambda dry_run=False: {'ok': True, 'dry_run': dry_run})
+    monkeypatch.setattr(service, 'reconcile', lambda dry_run=False, filename=None: {'ok': True, 'dry_run': dry_run})
     client = app.test_client()
     assert client.post('/api/sync/experience-terms/reconcile', json={'dry_run': True}).status_code == 401
     headers = {'X-Admin-Token': 'test-token'}
     assert client.post('/api/sync/experience-terms/reconcile', json={'dry_run': 'true'}, headers=headers).status_code == 400
     response = client.post('/api/sync/experience-terms/reconcile', json={'dry_run': True}, headers=headers)
     assert response.status_code == 200 and response.json['dry_run'] is True
+
+
+def test_only_comment_csv_can_be_selected():
+    import pytest
+    for filename in ('../search_comments_bad.csv', 'search_contents_foo.csv', ''):
+        with pytest.raises(ValueError):
+            service.reconcile(dry_run=True, filename=filename)

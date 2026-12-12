@@ -51,11 +51,11 @@ def reconcile_experience_terms():
     if (session.get('workbench_user') or {}).get('role') == 'member':
         return jsonify({'ok': False, 'error': '需要数据管理员权限'}), 403
     payload = request.get_json(silent=True) if request.get_data() else {}
-    if not isinstance(payload, dict) or set(payload) - {'dry_run'} or type(payload.get('dry_run', False)) is not bool:
-        return jsonify({'ok': False, 'error': '仅支持布尔参数 dry_run'}), 400
+    if not isinstance(payload, dict) or set(payload) - {'dry_run', 'filename'} or type(payload.get('dry_run', False)) is not bool:
+        return jsonify({'ok': False, 'error': '仅支持 dry_run 和 filename'}), 400
     try:
         from services.experience_csv_reconcile_service import reconcile
-        return jsonify(reconcile(dry_run=payload.get('dry_run', False)))
+        return jsonify(reconcile(dry_run=payload.get('dry_run', False), filename=payload.get('filename')))
     except ValueError as exc:
         return jsonify({'ok': False, 'error': str(exc)}), 400
     except RuntimeError as exc:
