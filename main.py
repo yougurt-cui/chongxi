@@ -53,6 +53,7 @@ try:
     from .api.pet_health_api import pet_health_api
     from .api.pet_knowledge_api import pet_knowledge_api
     from .api.knowledge_second_stage_api import knowledge_second_stage_api
+    from .api.community_overview_api import community_overview_api
 except ImportError:
     from api.consumer_api import consumer_api
     from api.business_api import business_api
@@ -82,6 +83,7 @@ except ImportError:
     from api.pet_health_api import pet_health_api
     from api.pet_knowledge_api import pet_knowledge_api
     from api.knowledge_second_stage_api import knowledge_second_stage_api
+    from api.community_overview_api import community_overview_api
 
 from services import cat_food_task_service as task_store
 
@@ -1925,6 +1927,7 @@ def create_app() -> Flask:
     flask_app.register_blueprint(pet_health_api)
     flask_app.register_blueprint(pet_knowledge_api)
     flask_app.register_blueprint(knowledge_second_stage_api)
+    flask_app.register_blueprint(community_overview_api)
 
     @flask_app.get("/health")
     def health() -> tuple[dict, int]:

@@ -1,0 +1,13 @@
+[Unit]
+Description=Chongxi Requirement 69 Community Issue-Factor Incremental Overview Job
+After=network-online.target mysql.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/home/admin/projects/chongxi
+ExecStart=/home/admin/projects/chongxi/.venv/bin/python /home/admin/projects/chongxi/scripts/run_community_issue_overview_schedule.py --config /etc/chongxi/community-overview-schedule.json
+StandardOutput=journal
+StandardError=journal
+TimeoutStartSec=900

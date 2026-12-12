@@ -286,11 +286,19 @@ def health_answer(plan, *, consultation=False):
             from services.guardian_health_solution import enrich
             enrich(plan, groups, rows)
         used = {i for item in groups for i in item['source_ids']}
-        return packet | {'status': 'matched', 'groups': groups,
+        result = packet | {'status': 'matched', 'groups': groups,
             'questions': question_pool(('猫咪' if plan['species'] == 'cat' else '狗狗') + issues[0]['issue_name']),
             'text': '可以从以下可能原因和伴随表现核对，不能仅凭单一表现判断原因。',
             'sources': [{k: r[k] for k in ('id', 'batch_id', 'source_provider', 'source_model', 'review_status')}
                         for r in rows if r['id'] in used]}
+        try:
+            from services.community_issue_factor_service import get_issue_community_overview
+            overview = get_issue_community_overview(plan['species'], packet['issues'][0])
+            if overview and overview.get('status') == 'ready':
+                result['community_overview'] = overview
+        except Exception as exc:
+            logger.warning('guardian_health_community_overview_failed error=%s', type(exc).__name__)
+        return result
     except Exception as exc:
         logger.warning('guardian_health_knowledge_unavailable error=%s', type(exc).__name__)
         if (not consultation and not locals().get('issues')

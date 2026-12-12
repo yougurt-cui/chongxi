@@ -457,6 +457,11 @@ def handle_question(user_id, conversation, message, state, *, report_scene=None,
                          '；'.join(manifestations) + '\n判断依据：' + '；'.join(group['supporting']))
             if group.get('solution'):
                 lines.append(solution_text(group['solution']))
+        if health.get('community_overview'):
+            from services.community_issue_factor_service import plain_text_overview
+            overview_text = plain_text_overview(health['community_overview'])
+            if overview_text:
+                lines.append(overview_text)
         return {'response_type': 'risk_alert' if health['status'] == 'risk_alert' else 'text',
                 'reply': '\n\n'.join(lines), 'result': {'intent': 'symptom_consult',
                     'pipeline': 'health_knowledge', 'turn_no': state['turn_count'], 'sequence_no': 1,
