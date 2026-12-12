@@ -108,3 +108,32 @@ def test_summary_failure_keeps_parsed_points_and_records_retryable_error():
     states=[json.loads(c.args[1][0]) for c in cur.execute.call_args_list if c.args[0].startswith('UPDATE knowledge_import_batch SET behavior_parse_result')]
     assert states[-1]['parse_status']=='completed' and states[-1]['summary_status']=='failed'
     assert states[-1]['summary_error']=='model timeout'
+
+
+@pytest.mark.parametrize('status,expected', [('running','running'),('success','success'),('parse_failed','success'),('api_failed','api_failed')])
+def test_behavior_collection_state_preserves_running(status,expected):
+    conn,cur=connection()
+    cur.fetchall.return_value=[{'id':7,'status':status,'behavior_parse_result':None,'error_message':None}]
+    with patch.object(store,'connect',return_value=conn):
+        result=pipeline.task_status(7)
+    assert result['calls'][0]['call_status']==expected
+    assert result['knowledge_table']=='behavior_knowledge_point_detail'
+
+
+def test_running_behavior_task_is_not_misreported_as_completed():
+    from services import multi_model_knowledge_service as service
+    conn,cur=connection()
+    row={'id':7,'status':'running','knowledge_base':'behavior','question':'q','prompt_template':'{{question}}',
+         'web_search':0,'provider':'qwen','model':'qwen','raw_response':None,'parsed_response':None,
+         'search_metadata':None,'error_message':None,'import_error':None,'product_import_result':None,
+         'prompt_tokens':None,'completion_tokens':None}
+    cur.fetchall.side_effect=[[row],[]]
+    call={'batch_id':7,'call_status':'running','raw_response':None,'search_metadata':None,
+          'call_error':None,'parse_error':None,'source_call_id':None}
+    with patch.object(service,'ensure_tables'),patch.object(service,'expire'),patch.object(store,'connect',return_value=conn), \
+         patch.object(store,'task_status',return_value={}),patch('services.behavior_knowledge_service.list_points',return_value=[]), \
+         patch('services.behavior_knowledge_summary_service.list_points',return_value=[]), \
+         patch.object(pipeline,'task_status',return_value={'calls':[call]}):
+        detail=service.task_detail(7)
+    assert detail['task']['status']=='running'
+    assert detail['responses'][0]['status']=='running'

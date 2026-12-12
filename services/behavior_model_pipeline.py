@@ -89,7 +89,7 @@ def task_status(task_id):
         state=store.decode(row.get('behavior_parse_result')) or {}
         public_state={k:v for k,v in state.items() if k not in ('legacy_call','parse_history','request_prompt')}
         calls.append({**row,**public_state,'batch_id':row['id'],'source_call_id':None,
-                      'call_status':'api_failed' if row['status']=='api_failed' else 'success',
+                      'call_status':{'running':'running','success':'success','parse_failed':'success'}.get(row['status'],'api_failed'),
                       'call_error':row.get('error_message'),'parse_error':state.get('parse_error') or state.get('summary_error')})
-    return {'calls':calls,'collection_table':'knowledge_import_batch','knowledge_table':'bbehavior_knowledge_point_detail',
+    return {'calls':calls,'collection_table':'knowledge_import_batch','knowledge_table':'behavior_knowledge_point_detail',
             'summary_table':'behavior_knowledge_point','parse_log_table':'knowledge_import_batch.behavior_parse_result'}

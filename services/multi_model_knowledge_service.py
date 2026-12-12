@@ -210,7 +210,7 @@ def task_detail(task_id):
         for response in responses:
             call = calls.get(response['id'])
             if not call:continue
-            response.update(status='success' if call['call_status'] == 'success' else 'api_failed',
+            response.update(status=call['call_status'],
                 raw_text=call.pop('raw_response'), search_metadata=store.decode(call.pop('search_metadata')) or {},
                 parsed_json=None, error_message=call['call_error'], import_error=call['parse_error'],
                 source_call_id=call['source_call_id'])
