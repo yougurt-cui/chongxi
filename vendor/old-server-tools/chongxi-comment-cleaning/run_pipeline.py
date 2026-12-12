@@ -9,7 +9,7 @@ from pathlib import Path
 sys.path.insert(0, '/home/admin/projects/chongxi')
 import pymysql
 from app_config import get_mysql_config
-from community_denoise import classify
+from comment_dedup import history_winners, choose_winners, decide
 
 DDL = [
 '''CREATE TABLE IF NOT EXISTS csv_labeling.douyin_search_term_snapshot (
@@ -65,7 +65,16 @@ def main():
       WHERE c.search_keyword IS NOT NULL AND c.search_keyword<>'' ''')
    mappings=cur.rowcount; db.commit()
    print(json.dumps({'phase':'mapped','snapshot_terms':len(data),'mappings':mappings}),flush=True)
-   last=''; seen={}; counts={'keep':0,'review':0,'drop':0}; total=0
+   # Reuse an existing result before considering any new copy. A historical
+   # extraction can contain several event rows; its comment is still one result.
+   cur.execute("""SELECT comment_snapshot,comment_external_id FROM douyin_comment_typed_extraction
+      ORDER BY created_at DESC,run_id DESC,comment_external_id DESC,record_no DESC""")
+   history=history_winners(cur.fetchall())
+   cur.execute("""SELECT c.external_id,c.comment_text FROM douyin_raw_comments c
+      WHERE EXISTS (SELECT 1 FROM douyin_comment_search_term_map m WHERE m.comment_external_id=c.external_id)
+      ORDER BY c.comment_date DESC,c.ingest_ts DESC,c.id DESC""")
+   winners=choose_winners(cur.fetchall(),history)
+   last=''; counts={'keep':0,'review':0,'drop':0}; total=0
    while True:
     cur.execute('''SELECT c.external_id,c.comment_text FROM douyin_raw_comments c
       WHERE c.external_id>%s AND EXISTS (SELECT 1 FROM douyin_comment_search_term_map m WHERE m.comment_external_id=c.external_id)
@@ -74,9 +83,8 @@ def main():
     if not entries: break
     output=[]
     for row in entries:
-     raw=row['comment_text']; status,reason,clean=classify(raw)
-     duplicate=seen.get(clean) if clean and status!='drop' else None
-     if clean: seen.setdefault(clean,row['external_id'])
+     raw=row['comment_text']
+     status,reason,clean,duplicate=decide(raw,row['external_id'],history,winners)
      counts[status]+=1
      output.append((row['external_id'],clean,status,reason,duplicate,hashlib.sha256(raw.encode('utf-8')).hexdigest(),version))
     cur.executemany('''INSERT INTO douyin_comment_denoise

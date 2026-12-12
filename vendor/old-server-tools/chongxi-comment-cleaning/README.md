@@ -12,7 +12,7 @@ cd /opt/chongxi-comment-cleaning
 结果表：
 - `csv_labeling.douyin_search_term_snapshot`：检索词与来源问题的快照。
 - `csv_labeling.douyin_comment_search_term_map`：通过评论的 `search_keyword` 和快照中的 `search_term` 相等匹配产生的关系。数据库排序规则采用 `utf8mb4_0900_ai_ci`；不是文本包含或语义匹配。
-- `csv_labeling.douyin_comment_denoise`：一条评论一条处理结果，`keep` 是候选，`review` 需复核，`drop` 是规则判定的噪音。保留原评论表；结果中 `duplicate_of_external_id` 仅标记相同归一化文本，不自动删除。
+- `csv_labeling.douyin_comment_denoise`：一条评论一条处理结果，`keep` 是候选，`review` 需复核，`drop` 是规则判定的噪音。保留原评论表；相同归一化文本仅保留一个待标注候选，优先复用已成功抽取的历史评论；未抽取文本按评论日期、入库时间、数据库 ID 依次取最新。其他记录标记为 drop，duplicate_of_external_id 指向代表评论。
 
 联查示例：
 
@@ -27,4 +27,4 @@ JOIN csv_labeling.douyin_comment_denoise AS d ON d.comment_external_id = c.exter
 WHERE d.noise_status = 'keep';
 ```
 
-同一评论可以对应多个主题及问题，联查会返回多行；按评论去重时需自行聚合或选择 distinct。原表没有作者字段，所以不执行原脚本的同作者同帖重复判定。`external_id` 在源表是唯一键，重复 ID 冲突判定在此输入中不会触发。结果会逐批提交；中断可重新运行。重复文本标识按 `external_id` 排序选取首条，仅供参考。
+同一评论可以对应多个主题及问题，联查会返回多行；按评论去重时需自行聚合或选择 distinct。原表没有作者字段，所以不执行原脚本的同作者同帖重复判定。`external_id` 在源表是唯一键，重复 ID 冲突判定在此输入中不会触发。结果会逐批提交；中断可重新运行。原始评论及历史抽取结果仍保留；去重状态控制后续标注候选，同一评论的多个事件不会被拆散。
