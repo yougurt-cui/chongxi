@@ -18,6 +18,11 @@ def historical_pairs(rows):
     return {(row['comment_external_id'], normalize(row['comment_snapshot'])) for row in rows}
 
 
+def preserve_history(external_id, text, previous_pairs, has_current_denoise):
+    """Do not rewrite history, unless no up-to-date denoise row exists."""
+    return bool(has_current_denoise) and (external_id, text) in previous_pairs
+
+
 def choose_winners(rows, history):
     """Rows sorted by comment date, ingest time and row ID, newest first."""
     result = {}

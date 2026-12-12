@@ -9,7 +9,7 @@ from pathlib import Path
 sys.path.insert(0, '/home/admin/projects/chongxi')
 import pymysql
 from app_config import get_mysql_config
-from comment_dedup import history_winners, historical_pairs, choose_winners, decide
+from comment_dedup import history_winners, historical_pairs, preserve_history, choose_winners, decide
 
 DDL = [
 '''CREATE TABLE IF NOT EXISTS csv_labeling.douyin_search_term_snapshot (
@@ -79,7 +79,8 @@ def main():
    winners=choose_winners(cur.fetchall(),history)
    last=''; counts={'keep':0,'review':0,'drop':0,'historical_unchanged':0}; total=0
    while True:
-    cur.execute('''SELECT c.external_id,c.comment_text FROM douyin_raw_comments c
+    cur.execute('''SELECT c.external_id,c.comment_text,(d.source_hash=SHA2(c.comment_text,256)) AS has_current_denoise FROM douyin_raw_comments c
+      LEFT JOIN douyin_comment_denoise d ON d.comment_external_id=c.external_id
       WHERE c.external_id>%s AND EXISTS (SELECT 1 FROM douyin_comment_search_term_map m WHERE m.comment_external_id=c.external_id)
       ORDER BY c.external_id LIMIT 500''',(last,))
     entries=cur.fetchall()
@@ -88,7 +89,7 @@ def main():
     for row in entries:
      raw=row['comment_text']
      status,reason,clean,duplicate=decide(raw,row['external_id'],history,winners)
-     if (row['external_id'],clean) in previous_pairs:
+     if preserve_history(row['external_id'],clean,previous_pairs,row['has_current_denoise']):
       counts['historical_unchanged']+=1
       continue  # Do not rewrite rows already represented in historical results.
      counts[status]+=1
