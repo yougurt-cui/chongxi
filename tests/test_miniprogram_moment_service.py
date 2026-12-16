@@ -5,6 +5,25 @@ from services import miniprogram_moment_service as service
 
 
 class MiniProgramMomentServiceTest(unittest.TestCase):
+    def test_public_moment_images_use_cdn_without_changing_other_urls(self):
+        image_id = 'a' * 32
+        path = '/api/miniprogram/moment-images/' + image_id
+        images = [{'url': path, 'width': 100}, 'https://chongxi.cloud' + path,
+                  'https://example.com' + path, '/api/miniprogram/pet-images/' + image_id,
+                  'https://chongxi.cloud' + path + '?token=secret']
+        result = service._serialize({'visibility': 'public', 'images_json': images})
+        self.assertEqual(result['images'][0], {'url': 'https://www.chongxi.cloud' + path, 'width': 100})
+        self.assertEqual(result['images'][1], 'https://www.chongxi.cloud' + path)
+        self.assertEqual(result['images'][2:], images[2:])
+        self.assertEqual(images[0]['url'], path)
+
+    def test_private_images_remain_unchanged_and_anonymous_images_use_cdn(self):
+        path = '/api/miniprogram/moment-images/' + 'b' * 32
+        image = [{'url': path}]
+        self.assertEqual(service._serialize({'visibility': 'private', 'images_json': image})['images'], image)
+        self.assertEqual(service._serialize({'visibility': 'anonymous', 'images_json': image})['images'],
+                         [{'url': 'https://www.chongxi.cloud' + path}])
+
     def test_categories_are_fixed(self):
         result = service.list_moment_categories()
         self.assertEqual([item["code"] for item in result["items"]], ["ADOPT", "ACTIVITY", "SLEEP", "FUNNY", "CHIN", "VOMIT", "STOOL"])

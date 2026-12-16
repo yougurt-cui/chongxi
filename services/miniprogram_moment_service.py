@@ -9,6 +9,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any
+from urllib.parse import urlsplit
 
 import pymysql
 
@@ -225,6 +226,35 @@ def _normalize_payload(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _public_moment_image_url(value: Any) -> Any:
+    """Route only first-party public moment-image URLs through the CDN."""
+    if not isinstance(value, str):
+        return value
+    try:
+        parsed = urlsplit(value)
+    except ValueError:
+        return value
+    if parsed.query or parsed.fragment:
+        return value
+    if parsed.scheme or parsed.netloc:
+        if parsed.scheme != 'https' or parsed.netloc.lower() != 'chongxi.cloud':
+            return value
+    elif not value.startswith('/') or value.startswith('//'):
+        return value
+    if not re.fullmatch(r'/api/miniprogram/moment-images/[0-9a-f]{32}', parsed.path):
+        return value
+    return 'https://www.chongxi.cloud' + parsed.path
+
+
+def _serialize_images(raw: Any, visibility: str) -> Any:
+    images = _json_loads(raw, [])
+    if visibility not in {'public', 'anonymous'} or not isinstance(images, list):
+        return images
+    return [({**image, 'url': _public_moment_image_url(image.get('url'))}
+             if isinstance(image, dict) and 'url' in image else _public_moment_image_url(image))
+            for image in images]
+
+
 def _serialize(row: dict[str, Any]) -> dict[str, Any]:
     visibility = row.get("visibility") or "public"
     anonymous = visibility == "anonymous"
@@ -239,7 +269,7 @@ def _serialize(row: dict[str, Any]) -> dict[str, Any]:
         "category_color": row.get("category_color") or "",
         "title": row.get("title") or "",
         "content": row.get("content") or "",
-        "images": _json_loads(row.get("images_json"), []),
+        "images": _serialize_images(row.get("images_json"), visibility),
         "post_type": "product" if row.get("products") or row.get("category_code") == "PRODUCT" else "normal",
         "products": row.get("products") or [],
         "visibility": visibility,
