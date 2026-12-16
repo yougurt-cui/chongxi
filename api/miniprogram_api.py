@@ -89,6 +89,15 @@ from services.miniprogram_activity_service import (
     import_activity_codes,
     list_user_activity_claims,
 )
+from services.miniprogram_guzi_order_service import (
+    create_guzi_order,
+    get_activity_address,
+    get_user_guzi_order,
+    list_admin_guzi_orders,
+    list_user_guzi_orders,
+    save_activity_address,
+    update_admin_guzi_order,
+)
 
 
 miniprogram_api = Blueprint("miniprogram_api", __name__, url_prefix="/api/miniprogram")
@@ -1342,3 +1351,145 @@ def import_activity_codes_endpoint(activity_id: int):
         return jsonify({"ok": False, "error": str(exc)}), 400
     except Exception:
         return jsonify({"ok": False, "error": "活动码导入失败，请稍后重试"}), 500
+
+
+# ==============================================================================
+# 需求 70：活动通用收货/取货地址 & 谷子/冰箱贴实物制作申领
+# ==============================================================================
+
+
+@miniprogram_api.route("/activity/<int:activity_id>/address", methods=["PUT", "POST"])
+def save_activity_address_endpoint(activity_id: int):
+    """按「活动 + 用户」保存或更新取货/寄送地址。"""
+    try:
+        payload = _json_payload()
+        user_id = _user_id_from_request(payload, required=True)
+    except PermissionError as exc:
+        return _auth_error_response(exc)
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    try:
+        result = save_activity_address(user_id=user_id, activity_id=activity_id, payload=payload)
+        return jsonify(result), 200
+    except PermissionError as exc:
+        return _auth_error_response(exc)
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    except Exception:
+        return jsonify({"ok": False, "error": "地址保存失败，请稍后重试"}), 500
+
+
+@miniprogram_api.get("/activity/<int:activity_id>/address")
+def get_activity_address_endpoint(activity_id: int):
+    """按「活动 + 用户」读取已保存的取货/寄送地址。"""
+    try:
+        user_id = _user_id_from_request(required=True)
+    except PermissionError as exc:
+        return _auth_error_response(exc)
+    try:
+        return jsonify(get_activity_address(user_id=user_id, activity_id=activity_id)), 200
+    except PermissionError as exc:
+        return _auth_error_response(exc)
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    except Exception:
+        return jsonify({"ok": False, "error": "地址查询失败，请稍后重试"}), 500
+
+
+@miniprogram_api.post("/guzi/orders")
+def create_guzi_order_endpoint():
+    """提交谷子/冰箱贴实物制作申领单（图 + 实物类型 + 联系方式 + 寄送地址）。"""
+    try:
+        payload = _json_payload()
+        user_id = _user_id_from_request(payload, required=True)
+    except PermissionError as exc:
+        return _auth_error_response(exc)
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    try:
+        result = create_guzi_order(user_id=user_id, payload=payload)
+        return jsonify(result), 201 if result.get("created") else 200
+    except PermissionError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 403
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    except Exception:
+        return jsonify({"ok": False, "error": "实物制作订单提交失败，请稍后重试"}), 500
+
+
+@miniprogram_api.get("/guzi/orders")
+def list_user_guzi_orders_endpoint():
+    """查询当前用户的谷子/冰箱贴实物制作单列表。"""
+    try:
+        user_id = _user_id_from_request(required=True)
+    except PermissionError as exc:
+        return _auth_error_response(exc)
+    try:
+        limit = int(request.args.get("limit") or 20)
+        return jsonify(
+            list_user_guzi_orders(
+                user_id=user_id,
+                status=request.args.get("status") or None,
+                limit=limit,
+            )
+        ), 200
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    except Exception:
+        return jsonify({"ok": False, "error": "订单查询失败，请稍后重试"}), 500
+
+
+@miniprogram_api.get("/guzi/orders/<order_id>")
+def get_user_guzi_order_endpoint(order_id: str):
+    """查询当前用户单笔谷子/冰箱贴实物制作单详情。"""
+    try:
+        user_id = _user_id_from_request(required=True)
+    except PermissionError as exc:
+        return _auth_error_response(exc)
+    try:
+        return jsonify(get_user_guzi_order(user_id=user_id, order_id=order_id)), 200
+    except LookupError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 404
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    except Exception:
+        return jsonify({"ok": False, "error": "订单详情查询失败，请稍后重试"}), 500
+
+
+@miniprogram_api.get("/admin/guzi/orders")
+def list_admin_guzi_orders_endpoint():
+    """运营用：查询待制作谷子/冰箱贴订单列表。"""
+    try:
+        _require_admin_token()
+        return jsonify(
+            list_admin_guzi_orders(
+                status=request.args.get("status") or None,
+                product_type=request.args.get("product_type") or None,
+                activity_id=request.args.get("activity_id") or None,
+                limit=int(request.args.get("limit") or 50),
+                offset=int(request.args.get("offset") or 0),
+            )
+        ), 200
+    except PermissionError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 401
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    except Exception:
+        return jsonify({"ok": False, "error": "运营订单列表查询失败，请稍后重试"}), 500
+
+
+@miniprogram_api.patch("/admin/guzi/orders/<order_id>")
+def update_admin_guzi_order_endpoint(order_id: str):
+    """运营用：更新制作订单状态或物流单号。"""
+    try:
+        _require_admin_token()
+        payload = _json_payload()
+        return jsonify(update_admin_guzi_order(order_id=order_id, payload=payload)), 200
+    except LookupError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 404
+    except PermissionError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 401
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    except Exception:
+        return jsonify({"ok": False, "error": "运营订单更新失败，请稍后重试"}), 500

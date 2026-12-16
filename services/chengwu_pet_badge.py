@@ -10,6 +10,7 @@ from PIL import Image
 
 BASE = 'https://www.chengwuos.shop/v1/templates/pet-badge'
 MODEL = 'chengwu:gpt-image-2.6-flare'
+PASSCODE_MODEL = 'chengwu:pet-badge-passcode'
 STYLES = {
     'washi-collage': '手工撕纸拼贴',
     'lifestyle-doodle': '蜡笔表情插画',
@@ -83,6 +84,22 @@ def request(method, suffix='', **kwargs):
 def submit(content, style, operation_id):
     with request('POST', files={'image': ('pet.jpg', content, 'image/jpeg')},
                  data={'style': style}, headers={'Idempotency-Key': operation_id}) as response:
+        receipt = response.json().get('id')
+        if not isinstance(receipt, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', receipt):
+            raise RetryLater()
+        return receipt, retry_delay(response.headers.get('Retry-After'))
+
+
+def submit_prompt(content, prompt, operation_id, *, style=None, mode='prompt'):
+    """Submit a passcode-generated prompt (or mapped style) to Chengwu pet-badge endpoint."""
+    if mode == 'style' and style:
+        data = {'style': style}
+    else:
+        data = {'prompt': prompt}
+        if style:
+            data['style'] = style
+    with request('POST', files={'image': ('pet.jpg', content, 'image/jpeg')},
+                 data=data, headers={'Idempotency-Key': operation_id}) as response:
         receipt = response.json().get('id')
         if not isinstance(receipt, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', receipt):
             raise RetryLater()

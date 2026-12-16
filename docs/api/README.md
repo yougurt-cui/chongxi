@@ -1,0 +1,24 @@
+# 宠析后端接口文档索引（前端联调专用）
+
+> 本文档目录用于给前端（小程序 / H5 / 运营工具）提供标准化接口契约。
+> 生产基准域名：`https://chongxi.cloud`
+
+## 近期迭代接口一览
+
+| 需求号 | 模块 | 文档 | 涉及接口 | 状态 |
+| --- | --- | --- | --- | --- |
+| 需求 71 | 自定义头像口令触发与生图 | [req71-passcode-avatar-generation.md](./req71-passcode-avatar-generation.md) | `POST /api/miniprogram/image-generations/passcodes/validate`<br>`POST /api/miniprogram/image-generations`（新增 `passcode`）<br>`GET /api/miniprogram/image-generations/prompts`（新增 `passcode_mode_enabled`） | 已上线 |
+| 需求 70 | 活动收货/取货地址 & 谷子/冰箱贴实物申领 | [req70-guzi-physical-order.md](./req70-guzi-physical-order.md) | `PUT/POST /api/miniprogram/activity/<activity_id>/address`<br>`GET /api/miniprogram/activity/<activity_id>/address`<br>`POST /api/miniprogram/guzi/orders`<br>`GET /api/miniprogram/guzi/orders`<br>`GET /api/miniprogram/guzi/orders/<order_id>`<br>`GET /api/miniprogram/admin/guzi/orders`<br>`PATCH /api/miniprogram/admin/guzi/orders/<order_id>` | 已上线 |
+| 需求 69 | 社区经验「问题—因素」数据概览 | [../community-issue-overview-schedule.md](../community-issue-overview-schedule.md) | `GET /api/community/issue-overview`<br>及管家流式回复 `community_overview` 字段 | 已上线 |
+
+## 历史常用接口文档参考
+
+- 小程序参考图生图基础契约：[../miniprogram-image-generation.md](../miniprogram-image-generation.md)
+- 宠物九宫格表情包接口：[../pet-emoji-api.md](../pet-emoji-api.md)
+- 活动兑换码领取接口：[../activity-code-claim.md](../activity-code-claim.md)
+
+## 通用鉴权约定
+
+1. **小程序用户接口**：请求头携带 `Authorization: Bearer <miniprogram_token>`（由微信登录接口获取）；未登录或 token 失效统一返回 `401`：`{"ok": false, "error": "请先登录"}`。
+2. **运营管理接口（`/api/miniprogram/admin/*`）**：请求头携带 `X-Admin-Token: <MINIPROGRAM_ADMIN_TOKEN>`（或 `Authorization: Bearer <MINIPROGRAM_ADMIN_TOKEN>`）。
+3. **错误响应格式**：所有失败请求均返回 JSON：`{"ok": false, "error": "<中文错误提示>"}`，前端可直接用于 Toast 提示。

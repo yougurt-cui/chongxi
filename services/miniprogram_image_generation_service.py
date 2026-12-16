@@ -24,6 +24,7 @@ from app_config import get_ark_image_config, get_mysql_config
 from services.miniprogram_moment_image_service import upload_moment_image
 from services.miniprogram_image_prompts import PROMPT_LIMIT, PROMPTS
 from services import chengwu_pet_badge as badge
+from services import miniprogram_passcode_prompts as passcode_prompts
 from services import miniprogram_pet_emoji as pet_emoji
 
 # Prompts are intentionally empty until the corresponding style is supplied.
@@ -165,15 +166,15 @@ def _expire(user_id):
     # A crashed worker cannot leave an account permanently locked.
     with _connect() as conn:
         with conn.cursor() as cursor:
-            cursor.execute(f"UPDATE {TABLE} SET status='failed',active_user=NULL,error=%s,updated_at=UTC_TIMESTAMP() WHERE user_id=%s AND status IN ('pending','generating') AND model<>%s AND created_at < UTC_TIMESTAMP() - INTERVAL 10 MINUTE",
-                           ('生成超时，请重新尝试', user_id, badge.MODEL))
+            cursor.execute(f"UPDATE {TABLE} SET status='failed',active_user=NULL,error=%s,updated_at=UTC_TIMESTAMP() WHERE user_id=%s AND status IN ('pending','generating') AND model NOT IN (%s,%s) AND created_at < UTC_TIMESTAMP() - INTERVAL 10 MINUTE",
+                           ('生成超时，请重新尝试', user_id, badge.MODEL, badge.PASSCODE_MODEL))
             # Closed pages may resume a paid badge during the provider's 24-hour window.
             cursor.execute(f"""UPDATE {TABLE} SET active_user=NULL
-                WHERE user_id=%s AND model=%s AND active_user IS NOT NULL
-                AND created_at < UTC_TIMESTAMP() - INTERVAL 10 MINUTE""", (user_id, badge.MODEL))
+                WHERE user_id=%s AND model IN (%s,%s) AND active_user IS NOT NULL
+                AND created_at < UTC_TIMESTAMP() - INTERVAL 10 MINUTE""", (user_id, badge.MODEL, badge.PASSCODE_MODEL))
             cursor.execute(f"""UPDATE {TABLE} SET status='failed',active_user=NULL,error='徽章任务已过期'
-                WHERE user_id=%s AND model=%s AND status IN ('pending','generating')
-                AND created_at < UTC_TIMESTAMP() - INTERVAL 24 HOUR""", (user_id, badge.MODEL))
+                WHERE user_id=%s AND model IN (%s,%s) AND status IN ('pending','generating')
+                AND created_at < UTC_TIMESTAMP() - INTERVAL 24 HOUR""", (user_id, badge.MODEL, badge.PASSCODE_MODEL))
         conn.commit()
 
 
@@ -194,7 +195,7 @@ def _insert(row):
                            (row['id'], row['user_id'], row['request_id'], row['input_hash'], row['prompt'], row['model'], row['user_id']))
             cursor.execute(f'INSERT INTO {TABLE}_input (task_id,content_type,image_data) VALUES (%s,%s,%s)',
                            (row['id'], row['_input_type'], row['_input_content']))
-            if row['model'] == badge.MODEL:
+            if row['model'] in (badge.MODEL, badge.PASSCODE_MODEL):
                 cursor.execute(f'INSERT INTO {TABLE}_badge (task_id) VALUES (%s)', (row['id'],))
         conn.commit()
 
@@ -343,7 +344,90 @@ def _finish_badge(user_id, task_id):
         _slots.release()
 
 
-def create_task(user_id, image_file, prompt, request_id, style=None, play=None, with_caption=None, pair_scene=None):
+def _count_today_passcode_tasks(user_id):
+    with _connect() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                f"SELECT COUNT(*) AS c FROM {TABLE} WHERE user_id=%s AND prompt LIKE %s AND created_at >= UTC_TIMESTAMP() - INTERVAL 24 HOUR AND status <> 'failed'",
+                (user_id, passcode_prompts.PASSCODE_MARKER + '%'),
+            )
+            return int((cursor.fetchone() or {}).get('c') or 0)
+
+
+def _advance_passcode_badge(row, content=None, *, chengwu_style=None, chengwu_mode='prompt'):
+    submitted = False
+    if row['status'] not in ('pending', 'generating'):
+        return _public(row), submitted
+    if not badge.api_key():
+        raise ConfigurationError('徽章口令生图服务尚未配置')
+    task_id = row['id']
+    with _connect() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute(f"""SELECT receipt, next_check > UTC_TIMESTAMP() AS waiting
+                FROM {TABLE}_badge WHERE task_id=%s FOR UPDATE""", (task_id,))
+            job = cursor.fetchone()
+            cursor.execute(f'SELECT * FROM {TABLE} WHERE id=%s', (task_id,))
+            row = cursor.fetchone()
+            if row['status'] not in ('pending', 'generating'):
+                return _public(row), submitted
+            receipt = job['receipt']
+            if job['waiting'] or (not receipt and content is None):
+                if not receipt and content is not None:
+                    raise BusyError('徽章服务暂忙，请稍后重试')
+                return _public(row), submitted
+            delay = 3
+            try:
+                if not receipt:
+                    raw_prompt = str(row['prompt'] or '')
+                    if raw_prompt.startswith(passcode_prompts.PASSCODE_MARKER):
+                        raw_prompt = raw_prompt[len(passcode_prompts.PASSCODE_MARKER):]
+                    receipt, delay = badge.submit_prompt(
+                        content, raw_prompt, task_id, style=chengwu_style, mode=chengwu_mode
+                    )
+                    submitted = True
+                    row['status'] = 'generating'
+                else:
+                    png = badge.poll(receipt)
+                    image = FileStorage(stream=png, filename=f'guzi-{task_id}.png', content_type='image/png')
+                    saved = upload_moment_image(image, user_id=row['user_id'])
+                    row.update(status='succeeded', image_url=saved['item']['url'])
+            except badge.BadgeFailed as exc:
+                row.update(status='failed', error=str(exc))
+            except badge.RetryLater as exc:
+                delay = exc.delay
+            except (requests.RequestException, ValueError):
+                delay = 5
+            cursor.execute(f"""UPDATE {TABLE}_badge SET receipt=%s,
+                next_check=DATE_ADD(UTC_TIMESTAMP(), INTERVAL %s SECOND) WHERE task_id=%s""",
+                           (receipt, delay, task_id))
+            cursor.execute(f"""UPDATE {TABLE} SET status=%s,image_url=%s,error=%s,
+                active_user=IF(%s IN ('succeeded','failed'),NULL,active_user),
+                updated_at=UTC_TIMESTAMP() WHERE id=%s""",
+                           (row['status'], row.get('image_url'), row.get('error'), row['status'], task_id))
+        conn.commit()
+    if not receipt and row['status'] != 'failed':
+        raise BusyError('徽章服务暂忙，请稍后重试')
+    return _public(row), submitted
+
+
+def _finish_passcode_badge(user_id, task_id):
+    try:
+        deadline = time.monotonic() + 570
+        while time.monotonic() < deadline:
+            time.sleep(3)
+            row = _find(user_id, task_id=task_id)
+            if not row:
+                break
+            task, _ = _advance_passcode_badge(row)
+            if task['status'] in ('succeeded', 'failed'):
+                break
+    except Exception:
+        logger.warning('Passcode badge collection interrupted: task=%s', task_id)
+    finally:
+        _slots.release()
+
+
+def create_task(user_id, image_file, prompt, request_id, style=None, play=None, with_caption=None, pair_scene=None, passcode=None):
     if pair_scene is not None and (play not in ('ask', 'reply') or pair_scene not in pet_emoji.CHAT_SCENES):
         raise ValueError('未知双宠接话场景')
     if with_caption is not None:
@@ -354,6 +438,22 @@ def create_task(user_id, image_file, prompt, request_id, style=None, play=None, 
     use_caption = with_caption != 'false'
     if play is not None and (style != 'pet-attitude' or play not in pet_emoji.PLAY_SCENES):
         raise ValueError('未知表情玩法')
+
+    passcode_entry = None
+    explicit_passcode = passcode is not None and str(passcode).strip() != ''
+    if explicit_passcode:
+        if style is not None or play is not None:
+            raise ValueError('口令生图不能与预设风格或表情玩法同时使用')
+        passcode_entry = passcode_prompts.resolve_passcode(passcode)
+        if passcode_entry is None:
+            raise ValueError('口令无效或活动已结束')
+        prompt = passcode_entry['passcode']
+    elif style is None and play is None and prompt and str(prompt).strip():
+        # Seamless compatibility: if frontend passes a passcode in `prompt`, expand it automatically.
+        matched = passcode_prompts.resolve_passcode(prompt)
+        if matched is not None:
+            passcode_entry = matched
+
     if style is not None:
         if style not in BADGE_STYLES or prompt:
             raise ValueError('徽章转绘请选择一种预设风格')
@@ -362,15 +462,23 @@ def create_task(user_id, image_file, prompt, request_id, style=None, play=None, 
             raise ConfigurationError('该徽章风格正在配置中，请稍后再试')
     content, prompt, request_id = validate_input(image_file, prompt, request_id)
     config = get_image_config()
-    if style:
-        config = {**config, 'model': BADGE_MODEL}
-    if not config['api_key']:
-        raise ConfigurationError('生图服务尚未配置')
+    passcode_provider = passcode_prompts.effective_provider(passcode_entry) if passcode_entry else None
+    if passcode_entry and passcode_provider == 'chengwu':
+        if not badge.api_key():
+            raise ConfigurationError('徽章口令生图服务尚未配置')
+        config = {**config, 'model': badge.PASSCODE_MODEL}
+    else:
+        if style or passcode_entry:
+            config = {**config, 'model': BADGE_MODEL}
+        if not config['api_key']:
+            raise ConfigurationError('生图服务尚未配置')
     init_tables()
     _expire(user_id)
     digest = hashlib.sha256(content + b'\0' + prompt.encode('utf-8')).hexdigest()
     if style:
         digest = hashlib.sha256(('badge:' + style + ':' + digest).encode()).hexdigest()
+    if passcode_entry:
+        digest = hashlib.sha256(('passcode:' + passcode_entry['id'] + ':' + digest).encode()).hexdigest()
     if pair_scene and pair_scene != 'door':
         digest = hashlib.sha256(('pair-scene:' + pair_scene + ':' + digest).encode()).hexdigest()
     if not use_caption:
@@ -380,11 +488,17 @@ def create_task(user_id, image_file, prompt, request_id, style=None, play=None, 
         if row['input_hash'] != digest:
             raise ValueError('同一 request_id 不能用于不同照片、风格或描述')
         return _public(row)
+    if passcode_entry:
+        daily_limit = passcode_prompts.effective_daily_limit(passcode_entry)
+        if daily_limit > 0 and _count_today_passcode_tasks(user_id) >= daily_limit:
+            raise BusyError(f'今日口令生图已达上限（{daily_limit}次），请明天再试')
     if not _slots.acquire(blocking=False):
         raise BusyError('生成任务较多，请稍后再试')
     try:
         if row is None:
-            if style == 'cat-cultivator':
+            if passcode_entry:
+                prompt, _ = passcode_prompts.build_passcode_prompt(passcode_entry)
+            elif style == 'cat-cultivator':
                 prompt = prompt.replace('{caption}', secrets.choice(CAT_CULTIVATOR_CAPTIONS))
             elif style == 'pet-attitude' and play:
                 scenes = pet_emoji.choose_play_scenes(play, pair_scene) if pair_scene else pet_emoji.choose_play_scenes(play)
@@ -413,6 +527,21 @@ def create_task(user_id, image_file, prompt, request_id, style=None, play=None, 
                 return _public(row)
             row.pop('_input_content', None)
             row.pop('_input_type', None)
+        if passcode_entry and passcode_provider == 'chengwu':
+            task, submitted = _advance_passcode_badge(
+                row,
+                content,
+                chengwu_style=passcode_entry.get('chengwu_style'),
+                chengwu_mode=passcode_entry.get('chengwu_mode') or 'prompt',
+            )
+            if submitted and task['status'] in ('pending', 'generating'):
+                try:
+                    _executor.submit(_finish_passcode_badge, user_id, row['id'])
+                except Exception:
+                    _slots.release()
+            else:
+                _slots.release()
+            return task
         try:
             _executor.submit(_run, row, content, config, play, use_caption)
         except Exception:
@@ -432,6 +561,9 @@ def get_task(user_id, task_id):
     row = _find(user_id, task_id=task_id)
     if not row:
         raise LookupError('任务不存在')
+    if row['model'] == badge.PASSCODE_MODEL:
+        task, _ = _advance_passcode_badge(row)
+        return task
     if row['model'] == badge.MODEL:
         # The former Chengwu interface is disabled, including polling of old jobs.
         # task, _ = _advance_badge(row)
@@ -474,7 +606,10 @@ def generate_reference_image(content, prompt, config):
 def _run(row, content, config, play=None, with_caption=True):
     try:
         _update(row['id'], 'generating')
-        generated = generate_reference_image(content, row['prompt'], config)
+        effective_prompt = str(row['prompt'] or '')
+        if effective_prompt.startswith(passcode_prompts.PASSCODE_MARKER):
+            effective_prompt = effective_prompt[len(passcode_prompts.PASSCODE_MARKER):]
+        generated = generate_reference_image(content, effective_prompt, config)
         if play:
             count = len(pet_emoji.PLAY_SCENES[play])
             items = []

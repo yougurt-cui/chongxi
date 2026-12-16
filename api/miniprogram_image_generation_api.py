@@ -4,6 +4,7 @@ import logging
 from flask import Blueprint, Response, jsonify, request
 from services.miniprogram_auth_service import require_user_by_token
 from services import miniprogram_image_generation_service as service
+from services import miniprogram_passcode_prompts as passcode_prompts
 from services.miniprogram_image_prompts import PROMPTS, PROMPT_LIMIT
 
 image_generation_api = Blueprint('image_generation_api', __name__, url_prefix='/api/miniprogram/image-generations')
@@ -41,7 +42,7 @@ def create_image_generation():
     def create(user_id):
         if request.content_length and request.content_length > service.MAX_BYTES + 64 * 1024:
             raise ValueError('图片不能超过 10MB')
-        return service.create_task(user_id, request.files.get('image'), request.form.get('prompt'), request.form.get('request_id'), request.form.get('style'), request.form.get('play'), request.form.get('with_caption'), request.form.get('pair_scene'))
+        return service.create_task(user_id, request.files.get('image'), request.form.get('prompt'), request.form.get('request_id'), request.form.get('style'), request.form.get('play'), request.form.get('with_caption'), request.form.get('pair_scene'), request.form.get('passcode'))
     return _respond(create, 202)
 
 
@@ -65,11 +66,20 @@ def get_input_image(task_id):
         return jsonify(ok=False, error='图片暂时不可用'), 503
 
 
+@image_generation_api.post('/passcodes/validate')
+def validate_image_passcode():
+    """Validate whether a user-entered passcode is active without exposing prompt text."""
+    payload = request.get_json(silent=True) or {}
+    raw = payload.get('passcode') if isinstance(payload, dict) else ''
+    return jsonify(passcode_prompts.validate_passcode_public(raw)), 200
+
+
 @image_generation_api.get('/prompts')
 def list_image_prompts():
     # Public metadata, available before sign-in; generation still requires auth.
     styles = service.BADGE_STYLES
     return jsonify(ok=True, items=list(PROMPTS), prompt_limit=PROMPT_LIMIT,
+                   passcode_mode_enabled=True,
                    emoji_plays=list(service.pet_emoji.PLAY_SCENES),
                    emoji_chat_scenes=list(service.pet_emoji.CHAT_SCENES),
                    badge_styles=[dict(id=k, name=v['name'], available=bool(v['prompt'].strip())) for k, v in styles.items()])
