@@ -467,6 +467,13 @@ def create_task(user_id, image_file, prompt, request_id, style=None, play=None, 
         if not badge.api_key():
             raise ConfigurationError('徽章口令生图服务尚未配置')
         config = {**config, 'model': badge.PASSCODE_MODEL}
+    elif passcode_entry and passcode_provider == 'aladdin':
+        config = {'api_key': os.getenv('ALADDIN_API_KEY', '').strip(),
+                  'base_url': os.getenv('ALADDIN_BASE_URL', 'https://aladdinapi.top/v1').strip(),
+                  'model': os.getenv('ALADDIN_IMAGE_MODEL', 'gpt-image-2.6-sunburst').strip(),
+                  'provider': 'aladdin'}
+        if not config['api_key'] or not config['model'] or not config['base_url']:
+            raise ConfigurationError('阿拉丁口令生图服务尚未配置')
     else:
         if style or passcode_entry:
             config = {**config, 'model': BADGE_MODEL}
@@ -609,7 +616,12 @@ def _run(row, content, config, play=None, with_caption=True):
         effective_prompt = str(row['prompt'] or '')
         if effective_prompt.startswith(passcode_prompts.PASSCODE_MARKER):
             effective_prompt = effective_prompt[len(passcode_prompts.PASSCODE_MARKER):]
-        generated = generate_reference_image(content, effective_prompt, config)
+        if config.get('provider') == 'aladdin':
+            from services.aladdin_image_generation import generate
+            generated = generate(content, effective_prompt, base_url=config['base_url'],
+                                 api_key=config['api_key'], model=config['model'])
+        else:
+            generated = generate_reference_image(content, effective_prompt, config)
         if play:
             count = len(pet_emoji.PLAY_SCENES[play])
             items = []
