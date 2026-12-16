@@ -91,10 +91,10 @@ def resolve_passcode(raw_passcode: Any, *, now: datetime | None = None) -> dict[
 def effective_provider(entry: dict[str, Any]) -> str:
     """Resolve generation provider ('seedream' or 'chengwu') with optional env override."""
     override = os.getenv("MINIPROGRAM_PASSCODE_PROVIDER", "").strip().lower()
-    if override in ("seedream", "chengwu", "aladdin"):
+    if override in ("seedream", "chengwu"):
         return override
     provider = str(entry.get("provider") or "seedream").strip().lower()
-    return provider if provider in ("seedream", "chengwu", "aladdin") else "seedream"
+    return provider if provider in ("seedream", "chengwu") else "seedream"
 
 
 def effective_daily_limit(entry: dict[str, Any]) -> int:
