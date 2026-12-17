@@ -12,7 +12,7 @@
       "active": true,
       "starts_at": null,
       "ends_at": null,
-      "daily_limit": 10,
+      "daily_limit": 20,
       "scenes": [
         {
           "name": "锦袍贺岁抱福字",
