@@ -117,6 +117,19 @@ def build_passcode_prompt(
 ) -> tuple[str, dict[str, Any]]:
     """Compile a full image-generation prompt from master template + randomly drawn scene."""
     chooser = rng if rng is not None else secrets.SystemRandom()
+    mode = entry.get("creation_mode", "scenes")
+    if mode == "free":
+        prompt = str(entry.get("free_prompt") or "").strip()
+        if not prompt:
+            raise ValueError("自由创作提示词未配置")
+        return PASSCODE_MARKER + prompt, {
+            "passcode_id": entry["id"],
+            "theme_name": entry.get("theme_name") or entry["passcode"],
+            "scene_name": "", "caption": "",
+            "provider": effective_provider(entry),
+        }
+    if mode != "scenes":
+        raise ValueError("未知口令创作模式")
     scenes = [s for s in (entry.get("scenes") or []) if isinstance(s, dict)]
     if not scenes:
         raise ValueError("口令主题场景未配置")

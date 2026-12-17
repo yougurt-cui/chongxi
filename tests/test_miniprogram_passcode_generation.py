@@ -58,6 +58,18 @@ class TestPasscodePromptEngine(unittest.TestCase):
         self.assertEqual(meta["passcode_id"], "spring-festival")
         self.assertTrue(meta["scene_name"])
 
+    def test_freehand_passcode_uses_free_creation_without_spring_scenes(self):
+        entry = passcode_prompts.resolve_passcode("简笔画口令")
+        self.assertEqual(entry["id"], "freehand-pet")
+        self.assertEqual(entry["daily_limit"], 20)
+        compiled, meta = passcode_prompts.build_passcode_prompt(entry)
+        self.assertIn("自由构思", compiled)
+        self.assertIn("彩色手绘简笔画", compiled)
+        self.assertNotIn("新春贺岁", compiled)
+        self.assertNotIn("福”字", compiled)
+        self.assertEqual(meta["scene_name"], "")
+        self.assertTrue(passcode_prompts.validate_passcode_public("宠物简笔画")["valid"])
+
     def test_validate_passcode_public_never_exposes_prompt(self):
         ok_res = passcode_prompts.validate_passcode_public("春节口令")
         self.assertTrue(ok_res["ok"])
