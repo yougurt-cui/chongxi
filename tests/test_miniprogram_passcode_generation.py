@@ -309,7 +309,7 @@ class TestPasscodeImageGenerationFlow(unittest.TestCase):
         )
         self.assertEqual(r_bad.status_code, 400)
 
-        self.today_count = 10
+        self.today_count = 20
         r_limit = self.client.post(
             "/api/miniprogram/image-generations",
             headers={"Authorization": "Bearer alice"},
