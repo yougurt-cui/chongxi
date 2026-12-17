@@ -158,6 +158,10 @@ def init_tables():
                 cursor.execute(f"""CREATE TABLE IF NOT EXISTS {TABLE}_emoji (
                     task_id CHAR(32) PRIMARY KEY, items_json TEXT NOT NULL
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4""")
+                cursor.execute(f"""CREATE TABLE IF NOT EXISTS {TABLE}_quota_reset (
+                    user_id VARCHAR(128) PRIMARY KEY,
+                    reset_at DATETIME NOT NULL
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4""")
             conn.commit()
         _schema_ready = True
 
@@ -348,8 +352,10 @@ def _count_today_passcode_tasks(user_id):
     with _connect() as conn:
         with conn.cursor() as cursor:
             cursor.execute(
-                f"SELECT COUNT(*) AS c FROM {TABLE} WHERE user_id=%s AND prompt LIKE %s AND created_at >= UTC_TIMESTAMP() - INTERVAL 24 HOUR AND status <> 'failed'",
-                (user_id, passcode_prompts.PASSCODE_MARKER + '%'),
+                f"""SELECT COUNT(*) AS c FROM {TABLE} WHERE user_id=%s AND prompt LIKE %s
+                AND created_at >= UTC_TIMESTAMP() - INTERVAL 24 HOUR AND status <> 'failed'
+                AND created_at >= COALESCE((SELECT reset_at FROM {TABLE}_quota_reset WHERE user_id=%s), '1000-01-01')""",
+                (user_id, passcode_prompts.PASSCODE_MARKER + '%', user_id),
             )
             return int((cursor.fetchone() or {}).get('c') or 0)
 
