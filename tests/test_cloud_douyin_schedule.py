@@ -78,11 +78,18 @@ class ScheduleTests(unittest.TestCase):
             self.assertFalse(self.state.exists())
 
     def test_dry_run_response_does_not_count_as_ingested(self):
-        with patch.dict(os.environ, MINIPROGRAM_ADMIN_TOKEN='test'), patch.object(scheduler.requests, 'Session') as session:
-            response = session.return_value.__enter__.return_value.post.return_value
-            response.json.return_value = {'ok': True, 'files': 1, 'dry_run': True}
+        with patch.object(scheduler, '_old_server', return_value={
+            'ok': True, 'files': 1, 'dry_run': True, 'database': 'csv_labeling',
+            'server_uuid': '31d6b18c-3327-11f1-95c6-00163e093882',
+        }):
             with self.assertRaises(RuntimeError):
                 scheduler.import_file(POST)
+
+    def test_old_server_manifest_and_name_validation(self):
+        with patch.object(scheduler, '_old_server', return_value=[version(COMMENT)]):
+            self.assertEqual(scheduler.source_manifest()[COMMENT]['size'], 40)
+        with self.assertRaises(ValueError):
+            scheduler.import_file('../secret.csv')
 
 
 class ImportTests(unittest.TestCase):
