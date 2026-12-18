@@ -47,6 +47,12 @@ class TestPasscodePromptEngine(unittest.TestCase):
 
         self.assertIsNone(passcode_prompts.resolve_passcode("不存在的口令"))
 
+    def test_new_passphrases_and_punctuation_variants(self):
+        for phrase in ("锄禾日当午，小猫胖成虎", "锄禾日当午,小猫胖成虎", "锄禾日当午小猫胖成虎"):
+            self.assertEqual(passcode_prompts.resolve_passcode(phrase)["id"], "spring-festival")
+        for phrase in ("天王盖地虎，小猫二百五", "天王盖地虎,小猫二百五", "天王盖地虎小猫二百五"):
+            self.assertEqual(passcode_prompts.resolve_passcode(phrase)["id"], "freehand-pet")
+
     def test_compile_prompt_from_master_template(self):
         entry = passcode_prompts.resolve_passcode("春节口令")
         compiled, meta = passcode_prompts.build_passcode_prompt(entry, rng=random.Random(7))
