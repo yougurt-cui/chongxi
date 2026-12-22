@@ -83,6 +83,7 @@ BADGE_STYLES = {
 BADGE_STYLES = {key: BADGE_STYLES[key] for key in ('dunhuang-apsaras', 'lucky-cat', 'cat-cultivator', 'pet-attitude')}
 _felt_preset = next(item for item in PROMPTS if item['id'] == 'felt')
 BADGE_STYLES['felt'] = {'name': _felt_preset['name'], 'prompt': _felt_preset['prompt']}
+BADGE_STYLES['pet-new-year'] = {'name': '宠物拜年表情包', 'prompt': pet_emoji.NEW_YEAR_MARKER + pet_emoji.NEW_YEAR_PROMPT}
 BADGE_MODEL = 'doubao-seedream-5-5-261028'
 CAT_CULTIVATOR_CAPTIONS = (
     '不上班，便成仙', '今日功德：没有发疯', '不争不抢，罐罐除外', '正在渡劫，请勿打扰',
@@ -218,7 +219,8 @@ def _update(task_id, status, *, image_url=None, error=None, emoji_items=None):
 def _public(row):
     result = {key: row.get(key) for key in ('id', 'status', 'image_url', 'error')}
     # Emoji sheets are processing intermediates; only individual items are public.
-    if str(row.get('prompt') or '').startswith(pet_emoji.MARKER):
+    prompt_text = str(row.get('prompt') or '')
+    if prompt_text.startswith((pet_emoji.MARKER, pet_emoji.NEW_YEAR_MARKER)):
         result['image_url'] = None
     if row.get('has_input_image'):
         result['input_image_url'] = f"/api/miniprogram/image-generations/{row['id']}/input-image"
@@ -437,7 +439,7 @@ def create_task(user_id, image_file, prompt, request_id, style=None, play=None, 
     if pair_scene is not None and (play not in ('ask', 'reply') or pair_scene not in pet_emoji.CHAT_SCENES):
         raise ValueError('未知双宠接话场景')
     if with_caption is not None:
-        if style != 'pet-attitude' or play is not None:
+        if style not in ('pet-attitude', 'pet-new-year') or play is not None:
             raise ValueError('with_caption 仅适用于随机九宫格表情')
         if with_caption not in ('true', 'false'):
             raise ValueError('with_caption 必须为 true 或 false')
@@ -519,6 +521,8 @@ def create_task(user_id, image_file, prompt, request_id, style=None, play=None, 
                 play_captions = pet_emoji.play_caption_suggestions(play, scenes)
             elif style == 'pet-attitude':
                 prompt = pet_emoji.build_prompt()
+            elif style == 'pet-new-year':
+                prompt = pet_emoji.build_prompt(theme='new-year')
             row = dict(id=uuid.uuid4().hex, user_id=user_id, request_id=request_id,
                        input_hash=digest, prompt=prompt, model=config['model'], status='pending')
             original = image_file.stream.read(MAX_BYTES + 1)
@@ -643,10 +647,14 @@ def _run(row, content, config, play=None, with_caption=True):
             return
         emoji_items = None
         items = None
-        if row['prompt'].startswith(pet_emoji.MARKER):
+        is_new_year_emoji = row['prompt'].startswith(pet_emoji.NEW_YEAR_MARKER)
+        if row['prompt'].startswith(pet_emoji.MARKER) or is_new_year_emoji:
+            emoji_theme = 'new-year' if is_new_year_emoji else None
             for attempt in range(2):
                 try:
-                    items = pet_emoji.make_emoji(generated, with_caption=with_caption, reference_bytes=content)
+                    items = (pet_emoji.make_emoji(generated, with_caption=with_caption, reference_bytes=content)
+                             if emoji_theme is None
+                             else pet_emoji.make_emoji(generated, with_caption=with_caption, reference_bytes=content, theme=emoji_theme))
                     break
                 except (pet_emoji.GeneratedTextError, pet_emoji.GeneratedIdentityError):
                     if attempt == 1:

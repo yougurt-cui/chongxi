@@ -18,6 +18,9 @@ ROOT = Path(__file__).resolve().parent
 LIBRARY = json.loads((ROOT / 'pet_emoji_library.json').read_text(encoding='utf-8'))
 PROMPT = (ROOT / 'pet_emoji_prompt.txt').read_text(encoding='utf-8')
 MARKER = '【宠物表情九宫格】'
+NEW_YEAR_LIBRARY = json.loads((ROOT / 'pet_new_year_emoji_library.json').read_text(encoding='utf-8'))
+NEW_YEAR_PROMPT = (ROOT / 'pet_new_year_emoji_prompt.txt').read_text(encoding='utf-8')
+NEW_YEAR_MARKER = '【宠物拜年表情九宫格】'
 
 # These presets produce clean cutouts. The mini-program typesets captions locally.
 PLAY_SCENES = {
@@ -538,15 +541,23 @@ def play_cutouts(generated, count):
 _SEGMENT_LOCK = threading.Lock()
 
 
-def build_prompt():
+def _library_for_theme(theme=None):
+    return NEW_YEAR_LIBRARY if theme == 'new-year' else LIBRARY
+
+
+def build_prompt(theme=None):
     rng = secrets.SystemRandom()
-    selected = rng.sample(list(LIBRARY), 9)
+    if theme == 'new-year':
+        library, template, marker = NEW_YEAR_LIBRARY, NEW_YEAR_PROMPT, NEW_YEAR_MARKER
+    else:
+        library, template, marker = LIBRARY, PROMPT, MARKER
+    selected = rng.sample(list(library), 9)
     actions = '\n'.join(
         f'{i + 1}. 情绪：{name}；'
-        f'表情和构图：{LIBRARY[name]["visual_direction"]}'
+        f'表情和构图：{library[name]["visual_direction"]}'
         for i, name in enumerate(selected)
     )
-    return MARKER + PROMPT.replace('{{creative_items}}', actions)
+    return marker + template.replace('{{creative_items}}', actions)
 
 
 def _font(size):
@@ -562,16 +573,17 @@ class GeneratedTextError(ValueError):
     """The source image contains lettering that cannot be safely captioned."""
 
 
-def _match_sheet(sheet):
+def _match_sheet(sheet, library=None):
     """Match all nine panels in one vision request, validating every result."""
     from services.miniprogram_pet_image_service import vision_json
+    active_library = library if library is not None else LIBRARY
     cfg = get_qwen_config({'model': os.getenv('QWEN_VISION_MODEL') or 'qwen3-vl-plus'})
     if not cfg.get('api_key'):
         raise RuntimeError('未配置表情识别模型')
     # Bound prompt size as the library grows while allowing every phrase to be sampled.
     rng = secrets.SystemRandom()
     captions = {name: rng.sample(item['captions'], min(12, len(item['captions'])))
-                for name, item in LIBRARY.items()}
+                for name, item in active_library.items()}
     prompt = (
         '图片是严格的3×3九宫格，按从左到右、从上到下编号1到9。'
         '逐格观察实际动作和神态，从候选库为每格选择一个最匹配的分类及该分类中1至3条合适文案。'
@@ -605,7 +617,7 @@ def _match_sheet(sheet):
             raise GeneratedTextError('生图包含多余文字')
         if type(index) is not int or index not in range(1, 10) or index in by_index:
             raise ValueError('表情文案序号错误')
-        if not isinstance(category, str) or category not in LIBRARY or not isinstance(choices, list):
+        if not isinstance(category, str) or category not in active_library or not isinstance(choices, list):
             raise ValueError('表情文案分类错误')
         allowed = set(captions[category])
         options = list(dict.fromkeys(v for v in choices if isinstance(v, str) and v in allowed))
@@ -769,14 +781,15 @@ def _frame(tile, caption):
     return canvas
 
 
-def make_emoji(sheet_bytes, with_caption=True, reference_bytes=None):
+def make_emoji(sheet_bytes, with_caption=True, reference_bytes=None, theme=None):
     with Image.open(BytesIO(sheet_bytes)) as image:
         sheet = image.convert('RGB')
     if min(sheet.size) < 96 or max(sheet.size) / min(sheet.size) > 1.1:
         raise ValueError('表情九宫格尺寸异常')
     if reference_bytes is not None:
         _check_reference_and_text(sheet, reference_bytes)
-    matches = _match_sheet(sheet) if with_caption else [(None, None)] * 9
+    active_library = _library_for_theme(theme)
+    matches = (_match_sheet(sheet) if theme is None else _match_sheet(sheet, library=active_library)) if with_caption else [(None, None)] * 9
     items = []
     for i in range(9):
         row, col = divmod(i, 3)

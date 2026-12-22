@@ -7,6 +7,7 @@
 
 | 需求号 | 模块 | 文档 | 涉及接口 | 状态 |
 | --- | --- | --- | --- | --- |
+| 需求 72 | 宠物拜年九宫格表情包 & 宠物绝育证书 | [req72-spring-emoji-and-neuter-certificate.md](./req72-spring-emoji-and-neuter-certificate.md) | `POST /api/miniprogram/image-generations`（新增 `style=pet-new-year`）<br>`GET /api/miniprogram/pet-certificates/types`<br>`POST /api/miniprogram/pet-certificates`<br>`GET /api/miniprogram/pet-certificates`<br>`GET /api/miniprogram/pet-certificates/<cert_id>` | 已上线 |
 | 需求 71 | 自定义头像口令触发与生图 | [req71-passcode-avatar-generation.md](./req71-passcode-avatar-generation.md) | `POST /api/miniprogram/image-generations/passcodes/validate`<br>`POST /api/miniprogram/image-generations`（新增 `passcode`）<br>`GET /api/miniprogram/image-generations/prompts`（新增 `passcode_mode_enabled`） | 已上线 |
 | 需求 70 | 活动收货/取货地址 & 谷子/冰箱贴实物申领 | [req70-guzi-physical-order.md](./req70-guzi-physical-order.md) | `PUT/POST /api/miniprogram/activity/<activity_id>/address`<br>`GET /api/miniprogram/activity/<activity_id>/address`<br>`POST /api/miniprogram/guzi/orders`<br>`GET /api/miniprogram/guzi/orders`<br>`GET /api/miniprogram/guzi/orders/<order_id>`<br>`GET /api/miniprogram/admin/guzi/orders`<br>`PATCH /api/miniprogram/admin/guzi/orders/<order_id>` | 已上线 |
 | 需求 69 | 社区经验「问题—因素」数据概览 | [../community-issue-overview-schedule.md](../community-issue-overview-schedule.md) | `GET /api/community/issue-overview`<br>及管家流式回复 `community_overview` 字段 | 已上线 |

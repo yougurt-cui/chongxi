@@ -150,6 +150,8 @@ def _normalize_payload(payload: dict[str, Any], *, partial: bool = False) -> dic
         normalized["sex"] = sex
     if "neutered" in payload or not partial:
         normalized["neutered"] = _clean_bool(payload.get("neutered"))
+    if "neutered_date" in payload or not partial:
+        normalized["neutered_date"] = _clean_date(payload.get("neutered_date"), "neutered_date") or None
     if "birthday" in payload or not partial:
         normalized["birthday"] = _clean_date(payload.get("birthday"), "birthday") or None
     if "age_text" in payload or "age" in payload or not partial:
@@ -227,6 +229,7 @@ def _serialize(row: dict[str, Any]) -> dict[str, Any]:
         "breed": row.get("breed") or "",
         "sex": row.get("sex") or "",
         "neutered": None if row.get("neutered") is None else bool(row.get("neutered")),
+        "neutered_date": str(row.get("neutered_date") or ""),
         "birthday": str(row.get("birthday") or ""),
         "age_text": row.get("age_text") or "",
         "age_months": row.get("age_months"),
@@ -265,6 +268,7 @@ def init_miniprogram_cat_profile_tables() -> None:
                     breed VARCHAR(64) NULL,
                     sex VARCHAR(16) NULL,
                     neutered TINYINT NULL,
+                    neutered_date DATE NULL,
                     birthday DATE NULL,
                     age_text VARCHAR(64) NULL,
                     age_months INT NULL,
@@ -324,6 +328,10 @@ def init_miniprogram_cat_profile_tables() -> None:
             if "food_formula_id" not in existing_columns:
                 cursor.execute(
                     f"ALTER TABLE {TABLE_NAME} ADD COLUMN food_formula_id BIGINT UNSIGNED NULL AFTER food_product_id"
+                )
+            if "neutered_date" not in existing_columns:
+                cursor.execute(
+                    f"ALTER TABLE {TABLE_NAME} ADD COLUMN neutered_date DATE NULL AFTER neutered"
                 )
         conn.commit()
 
@@ -390,15 +398,15 @@ def create_cat_profile(payload: dict[str, Any]) -> dict[str, Any]:
             cursor.execute(
                 f"""
                 INSERT INTO {TABLE_NAME} (
-                    id,user_id,name,animal_type,breed,sex,neutered,birthday,age_text,age_months,weight_kg,
+                    id,user_id,name,animal_type,breed,sex,neutered,neutered_date,birthday,age_text,age_months,weight_kg,
                     avatar_url,allergies_json,diseases_json,symptoms_json,health_status_json,avatar_image_id,
                     food_brand,food_product,food_product_id,food_formula_id,notes,is_default,status,created_at,updated_at
-                ) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'active',%s,%s)
+                ) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'active',%s,%s)
                 """,
                 (
                     profile_id, data["user_id"], data["name"], data["animal_type"],
                     data["breed"] or None, data["sex"] or None,
-                    data["neutered"], data["birthday"], data["age_text"] or None, data["age_months"],
+                    data["neutered"], data["neutered_date"], data["birthday"], data["age_text"] or None, data["age_months"],
                     data["weight_kg"], data["avatar_url"] or None, _json_dumps(data["allergies"]),
                     _json_dumps(data["diseases"]), _json_dumps(data["symptoms"]),
                     _json_dumps(data["health_status"]), data["avatar_image_id"] or None,
@@ -479,6 +487,7 @@ def update_cat_profile(user_id: Any, profile_id: Any, payload: dict[str, Any], *
         "breed": "breed",
         "sex": "sex",
         "neutered": "neutered",
+        "neutered_date": "neutered_date",
         "birthday": "birthday",
         "age_text": "age_text",
         "age_months": "age_months",

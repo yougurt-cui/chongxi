@@ -227,7 +227,7 @@ def test_badge_route_and_idempotency(runtime, monkeypatch):
     client, rows, jobs, calls = runtime
     monkeypatch.delenv('CHENGWU_API_KEY', raising=False)
     presets = client.get(URL + '/prompts').json['badge_styles']
-    assert [item['name'] for item in presets] == ['敦煌飞天', '招财猫', '喵系修行者', '毛孩子有脾气', '毛毡']
+    assert [item['name'] for item in presets] == ['敦煌飞天', '招财猫', '喵系修行者', '毛孩子有脾气', '毛毡', '宠物拜年表情包']
     assert all(item['available'] for item in presets)
     monkeypatch.setitem(service.BADGE_STYLES, 'pending-test', {'name': '待配置', 'prompt': ''})
     unavailable = client.post(URL, headers={'Authorization': 'Bearer alice'}, data={

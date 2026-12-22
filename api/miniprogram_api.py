@@ -98,6 +98,12 @@ from services.miniprogram_guzi_order_service import (
     save_activity_address,
     update_admin_guzi_order,
 )
+from services.miniprogram_pet_certificate_service import (
+    create_or_update_pet_certificate,
+    get_user_pet_certificate,
+    list_certificate_types,
+    list_user_pet_certificates,
+)
 
 
 miniprogram_api = Blueprint("miniprogram_api", __name__, url_prefix="/api/miniprogram")
@@ -1493,3 +1499,76 @@ def update_admin_guzi_order_endpoint(order_id: str):
         return jsonify({"ok": False, "error": str(exc)}), 400
     except Exception:
         return jsonify({"ok": False, "error": "运营订单更新失败，请稍后重试"}), 500
+
+
+# ==============================================================================
+# 需求 72：宠物成长纪念证书（绝育证书生成、回显与档案联动）
+# ==============================================================================
+
+
+@miniprogram_api.get("/pet-certificates/types")
+def list_pet_certificate_types_endpoint():
+    """公开元数据：返回支持的宠物纪念证书类型列表。"""
+    return jsonify(list_certificate_types()), 200
+
+
+@miniprogram_api.post("/pet-certificates")
+def create_pet_certificate_endpoint():
+    """生成或更新宠物绝育证书（同步渲染高清证书图，落库并回写宠物档案绝育信息）。"""
+    try:
+        payload = _json_payload()
+        user_id = _user_id_from_request(payload, required=True)
+    except PermissionError as exc:
+        return _auth_error_response(exc)
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    try:
+        result = create_or_update_pet_certificate(user_id=user_id, payload=payload)
+        return jsonify(result), 201 if result.get("created") else 200
+    except LookupError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 404
+    except PermissionError as exc:
+        return _auth_error_response(exc)
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    except Exception:
+        return jsonify({"ok": False, "error": "证书生成失败，请稍后重试"}), 500
+
+
+@miniprogram_api.get("/pet-certificates")
+def list_user_pet_certificates_endpoint():
+    """查询当前用户已生成的宠物证书列表（支持按 profile_id / certificate_type 筛选）。"""
+    try:
+        user_id = _user_id_from_request(required=True)
+    except PermissionError as exc:
+        return _auth_error_response(exc)
+    try:
+        return jsonify(
+            list_user_pet_certificates(
+                user_id=user_id,
+                profile_id=request.args.get("profile_id") or request.args.get("pet_id") or None,
+                certificate_type=request.args.get("certificate_type") or None,
+                limit=int(request.args.get("limit") or 50),
+            )
+        ), 200
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    except Exception:
+        return jsonify({"ok": False, "error": "证书列表查询失败，请稍后重试"}), 500
+
+
+@miniprogram_api.get("/pet-certificates/<cert_id>")
+def get_user_pet_certificate_endpoint(cert_id: str):
+    """查询当前用户的单张宠物证书详情。"""
+    try:
+        user_id = _user_id_from_request(required=True)
+    except PermissionError as exc:
+        return _auth_error_response(exc)
+    try:
+        return jsonify(get_user_pet_certificate(user_id=user_id, cert_id=cert_id)), 200
+    except LookupError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 404
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    except Exception:
+        return jsonify({"ok": False, "error": "证书详情查询失败，请稍后重试"}), 500
