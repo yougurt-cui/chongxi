@@ -321,3 +321,14 @@ def test_reference_and_text_check_inspects_three_rows(monkeypatch):
     Image.new('RGB', (120, 120), 'orange').save(original, 'JPEG')
     emoji._check_reference_and_text(Image.new('RGB', (300, 300), 'white'), original.getvalue())
     assert len(calls) == 3
+
+
+def test_new_year_accessories_preserve_existing_sheet_constraints():
+    prompt = emoji.build_prompt(theme='new-year')
+    assert prompt.startswith(emoji.NEW_YEAR_MARKER)
+    assert all(f'{number}.' in prompt for number in range(1, 10))
+    assert all(item in prompt for item in ('小帽', '耳机', '眼镜', '透明镜片'))
+    assert '部分格子' in prompt and '保留几格无道具' in prompt
+    assert '完全一致的纯白背景' in prompt
+    assert '绝对不要出现文字' in prompt
+    assert '不能遮挡面部' in prompt
