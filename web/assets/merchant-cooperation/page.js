@@ -61,7 +61,8 @@
     }
     const data = Object.fromEntries(new FormData(form));
     const type = document.getElementById("merchant-type");
-    // Keep the existing lead API and make the selected business type visible to operators.
+    // Send structured merchant_type while keeping the message prefix for compatibility.
+    data.merchant_type = type.value;
     data.message = "【" + type.selectedOptions[0].textContent + "】" + data.message;
     data.consent = form.elements.consent.checked;
     busy = true;

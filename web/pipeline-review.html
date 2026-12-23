@@ -171,6 +171,7 @@
     .chip-auto { background: #ecfdf5; border-color: #a7f3d0; color: #047857; }
     .chip-manual { background: #fff7ed; border-color: #fed7aa; color: #9a3412; }
     .chip-warn { background: #fef2f2; border-color: #fecaca; color: #b91c1c; }
+    .chip-info { background: #eff6ff; border-color: #bfdbfe; color: #1d4ed8; }
     .chip-muted { background: var(--panel-soft); border-color: var(--line); color: var(--muted); }
     .card-head {
       display: flex;
@@ -863,6 +864,7 @@
       <button id="ideaTab" class="tab" type="button" data-tab="idea">创意管理</button>
       <button id="multiModelTab" class="tab" type="button" data-tab="multi-model">多模型知识采集</button>
       <button id="merchantTab" class="tab" type="button" data-tab="merchant">商家认证</button>
+      <button id="merchantLeadTab" class="tab" type="button" data-tab="merchant-lead">招商合作线索</button>
       <button id="enterpriseAdminTab" class="tab" type="button" data-tab="enterprise-admin">企业后台</button>
     </section>
 
@@ -1441,6 +1443,79 @@
       </section>
       <section class="card"><div class="table-wrap"><table style="min-width:1060px;"><thead><tr><th>编号</th><th>用户微信 ID</th><th>手机号</th><th>商家类型</th><th>跳转方式</th><th>店铺链接</th><th>状态</th><th>更新时间</th><th>操作</th></tr></thead><tbody id="merchantRows"></tbody></table></div><div id="merchantEmpty" class="empty">正在加载商家认证…</div></section>
       <div class="toolbar" style="margin-top:12px;"><span id="merchantPageInfo" class="muted"></span><div class="row-actions"><button id="merchantPrev" type="button" class="small-button secondary">上一页</button><button id="merchantNext" type="button" class="small-button secondary">下一页</button></div></div>
+    </section>
+
+    <section id="merchantLeadSection" class="section" hidden>
+      <section class="toolbar">
+        <div>
+          <div class="title">招商合作线索</div>
+          <div class="muted">查看商家招商页（/merchant-cooperation.html）提交的合作意向，支持筛选、跟进备注与一键转入商家认证。</div>
+        </div>
+        <div class="row-actions">
+          <a class="button secondary" href="/merchant-cooperation.html" target="_blank" rel="noopener">打开招商页 ↗</a>
+          <button id="merchantLeadRefresh" class="button secondary" type="button">刷新列表</button>
+        </div>
+      </section>
+      <div id="merchantLeadSummary" class="row-actions" style="margin-bottom:14px;flex-wrap:wrap;"></div>
+      <section class="filters" aria-label="招商线索筛选">
+        <label><span class="field-label">搜索</span><input id="merchantLeadQuery" placeholder="商家名称 / 联系人 / 手机号 / 合作需求" maxlength="128" /></label>
+        <label><span class="field-label">商家类型</span><select id="merchantLeadType"><option value="">全部类型</option><option value="brand">品牌方 / 渠道商</option><option value="store">线下门店</option></select></label>
+        <label><span class="field-label">经营品类</span><select id="merchantLeadCategory"><option value="">全部品类</option><option value="宠物食品">宠物食品</option><option value="宠物用品">宠物用品</option><option value="宠物服务">宠物服务</option><option value="其他">其他</option></select></label>
+        <label><span class="field-label">跟进状态</span><select id="merchantLeadStatus"><option value="">全部状态</option><option value="pending">待跟进</option><option value="contacted">已联系</option><option value="onboarded">已入驻</option><option value="archived">已归档</option></select></label>
+        <div class="row-actions"><button id="merchantLeadSearch" class="button" type="button">查询</button></div>
+      </section>
+      <section class="card">
+        <div class="table-wrap">
+          <table style="min-width:1180px;">
+            <thead>
+              <tr>
+                <th>提交时间</th>
+                <th>商家类型</th>
+                <th>商家名称</th>
+                <th>经营品类</th>
+                <th>联系人</th>
+                <th>手机号</th>
+                <th>合作需求</th>
+                <th>跟进状态</th>
+                <th>运营备注</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="merchantLeadRows"></tbody>
+          </table>
+        </div>
+        <div id="merchantLeadEmpty" class="empty">正在加载招商合作线索…</div>
+      </section>
+      <div class="toolbar" style="margin-top:12px;">
+        <span id="merchantLeadPageInfo" class="muted"></span>
+        <div class="row-actions">
+          <button id="merchantLeadPrev" type="button" class="small-button secondary">上一页</button>
+          <button id="merchantLeadNext" type="button" class="small-button secondary">下一页</button>
+        </div>
+      </div>
+      <dialog id="merchantLeadDialog" style="border:1px solid #d0d7e2;border-radius:12px;padding:22px;max-width:520px;width:calc(100% - 32px);">
+        <form id="merchantLeadFollowForm" method="dialog">
+          <div class="title" id="merchantLeadDialogTitle" style="margin-bottom:8px;">更新跟进状态</div>
+          <div id="merchantLeadDialogMeta" class="muted" style="margin-bottom:14px;"></div>
+          <label style="display:block;margin-bottom:12px;">
+            <span class="field-label">跟进状态</span>
+            <select id="merchantLeadDialogStatus" style="width:100%;margin-top:4px;">
+              <option value="pending">待跟进</option>
+              <option value="contacted">已联系</option>
+              <option value="onboarded">已入驻</option>
+              <option value="archived">已归档</option>
+            </select>
+          </label>
+          <label style="display:block;margin-bottom:14px;">
+            <span class="field-label">运营备注（最多 500 字）</span>
+            <textarea id="merchantLeadDialogNote" rows="4" maxlength="500" placeholder="记录沟通进展、合作意向、对接人等" style="width:100%;margin-top:4px;"></textarea>
+          </label>
+          <div class="row-actions" style="justify-content:flex-end;">
+            <button id="merchantLeadDialogCancel" type="button" class="button secondary">取消</button>
+            <button id="merchantLeadDialogSave" type="submit" class="button">保存</button>
+          </div>
+        </form>
+      </dialog>
     </section>
 
     <section id="enterpriseAdminSection" class="section" hidden>
@@ -4085,6 +4160,7 @@
       reportReviewTab.classList.toggle("active", tab === "report");
       ideaTab.classList.toggle("active", tab === "idea");
       document.getElementById("merchantTab").classList.toggle("active", tab === "merchant");
+      document.getElementById("merchantLeadTab").classList.toggle("active", tab === "merchant-lead");
       enterpriseAdminTab.classList.toggle("active", tab === "enterprise-admin");
       nodeSection.hidden = tab !== "node";
       identitySection.hidden = tab !== "identity";
@@ -4095,6 +4171,7 @@
       reportReviewSection.hidden = tab !== "report";
       ideaSection.hidden = tab !== "idea";
       document.getElementById("merchantSection").hidden = tab !== "merchant";
+      document.getElementById("merchantLeadSection").hidden = tab !== "merchant-lead";
       enterpriseAdminSection.hidden = tab !== "enterprise-admin";
       if (tab === "identity" && !identityRowsEl.children.length) {
         if (activeIdentityTab === "product") {
@@ -4129,6 +4206,7 @@
         loadIdeaCategories().then(() => loadIdeas());
       }
       if (tab === "merchant") loadMerchantCertifications();
+      if (tab === "merchant-lead") loadMerchantLeads();
       if (tab === "enterprise-admin") loadEnterpriseAdmin();
     }
 
@@ -4446,6 +4524,155 @@
         await loadMerchantCertifications();
       } catch (error) { showToast(error.message || "操作失败", "error"); }
       finally { button.disabled=false; }
+    });
+
+    // ── 需求 73：招商合作线索管理 ──
+    let merchantLeadPage = 1, merchantLeadItems = [], merchantLeadLoadId = 0, merchantLeadEditingId = null;
+    const merchantLeadStatusClass = {
+      pending: "chip-manual",
+      contacted: "chip-info",
+      onboarded: "chip-auto",
+      archived: "chip-muted",
+    };
+    const merchantLeadStatusLabels = {
+      pending: "待跟进",
+      contacted: "已联系",
+      onboarded: "已入驻",
+      archived: "已归档",
+    };
+    function renderMerchantLeadSummary(counts) {
+      const box = document.getElementById("merchantLeadSummary");
+      if (!counts) { box.innerHTML = ""; return; }
+      box.innerHTML = [
+        `<span class="chip chip-muted">总线索：${escapeHtml(counts.all ?? 0)}</span>`,
+        `<span class="chip chip-manual">待跟进：${escapeHtml(counts.pending ?? 0)}</span>`,
+        `<span class="chip chip-info">已联系：${escapeHtml(counts.contacted ?? 0)}</span>`,
+        `<span class="chip chip-auto">已入驻：${escapeHtml(counts.onboarded ?? 0)}</span>`,
+        `<span class="chip chip-muted">已归档：${escapeHtml(counts.archived ?? 0)}</span>`,
+      ].join("");
+    }
+    async function loadMerchantLeads() {
+      const loadId = ++merchantLeadLoadId;
+      const rows = document.getElementById("merchantLeadRows");
+      const empty = document.getElementById("merchantLeadEmpty");
+      const params = new URLSearchParams({
+        page: String(merchantLeadPage),
+        page_size: "20",
+        q: document.getElementById("merchantLeadQuery").value.trim(),
+        merchant_type: document.getElementById("merchantLeadType").value,
+        category: document.getElementById("merchantLeadCategory").value,
+        status: document.getElementById("merchantLeadStatus").value,
+      });
+      empty.textContent = "正在加载招商合作线索…";
+      empty.style.display = "block";
+      try {
+        const data = await api(`/api/admin/merchant-leads?${params}`);
+        if (loadId !== merchantLeadLoadId) return;
+        renderMerchantLeadSummary(data.counts);
+        if (!data.items.length && data.total && merchantLeadPage > 1) {
+          merchantLeadPage--;
+          return loadMerchantLeads();
+        }
+        merchantLeadItems = data.items || [];
+        rows.innerHTML = merchantLeadItems.map(item => {
+          const st = item.status || "pending";
+          const chipCls = merchantLeadStatusClass[st] || "chip-muted";
+          const stLabel = item.status_label || merchantLeadStatusLabels[st] || st;
+          const msgText = item.clean_message || item.message || "-";
+          const noteText = item.note ? `${item.note}${item.updated_by ? `（${item.updated_by}）` : ""}` : "-";
+          return `<tr>
+            <td style="white-space:nowrap;">${escapeHtml(item.created_at_text || "")}</td>
+            <td style="white-space:nowrap;"><span class="chip chip-muted">${escapeHtml(item.merchant_type_label || "未指定")}</span></td>
+            <td style="font-weight:700;">${escapeHtml(item.company || "")}</td>
+            <td style="white-space:nowrap;">${escapeHtml(item.category || "")}</td>
+            <td style="white-space:nowrap;">${escapeHtml(item.contact || "")}</td>
+            <td style="white-space:nowrap;">${escapeHtml(item.phone || "")}</td>
+            <td style="max-width:260px;overflow-wrap:anywhere;white-space:normal;">${escapeHtml(msgText)}</td>
+            <td style="white-space:nowrap;"><span class="chip ${chipCls}">${escapeHtml(stLabel)}</span></td>
+            <td style="max-width:200px;overflow-wrap:anywhere;white-space:normal;">${escapeHtml(noteText)}</td>
+            <td style="white-space:nowrap;"><div class="row-actions">
+              <button type="button" class="small-button" data-lead-follow="${escapeHtml(item.id)}">跟进</button>
+              <button type="button" class="small-button secondary" data-lead-cert="${escapeHtml(item.id)}">转去认证</button>
+            </div></td>
+          </tr>`;
+        }).join("");
+        empty.style.display = merchantLeadItems.length ? "none" : "block";
+        empty.textContent = "暂无符合条件的招商合作线索。";
+        const totalPages = Math.max(1, Math.ceil((data.total || 0) / (data.page_size || 20)));
+        document.getElementById("merchantLeadPageInfo").textContent = `共 ${data.total || 0} 条 · 第 ${data.page || 1} / ${totalPages} 页`;
+        document.getElementById("merchantLeadPrev").disabled = merchantLeadPage <= 1;
+        document.getElementById("merchantLeadNext").disabled = merchantLeadPage * (data.page_size || 20) >= (data.total || 0);
+      } catch (error) {
+        if (loadId !== merchantLeadLoadId) return;
+        rows.innerHTML = "";
+        empty.textContent = error.message || "加载失败，请重试";
+        document.getElementById("merchantLeadPrev").disabled = true;
+        document.getElementById("merchantLeadNext").disabled = true;
+        document.getElementById("merchantLeadPageInfo").textContent = "加载失败";
+      }
+    }
+    document.getElementById("merchantLeadTab").addEventListener("click", () => switchTab("merchant-lead"));
+    document.getElementById("merchantLeadRefresh").addEventListener("click", loadMerchantLeads);
+    document.getElementById("merchantLeadSearch").addEventListener("click", () => { merchantLeadPage = 1; loadMerchantLeads(); });
+    document.getElementById("merchantLeadType").addEventListener("change", () => { merchantLeadPage = 1; loadMerchantLeads(); });
+    document.getElementById("merchantLeadCategory").addEventListener("change", () => { merchantLeadPage = 1; loadMerchantLeads(); });
+    document.getElementById("merchantLeadStatus").addEventListener("change", () => { merchantLeadPage = 1; loadMerchantLeads(); });
+    document.getElementById("merchantLeadQuery").addEventListener("keydown", event => { if (event.key === "Enter") { merchantLeadPage = 1; loadMerchantLeads(); } });
+    document.getElementById("merchantLeadPrev").addEventListener("click", () => { if (merchantLeadPage > 1) { merchantLeadPage--; loadMerchantLeads(); } });
+    document.getElementById("merchantLeadNext").addEventListener("click", () => { merchantLeadPage++; loadMerchantLeads(); });
+    document.getElementById("merchantLeadRows").addEventListener("click", event => {
+      const btn = event.target.closest("button");
+      if (!btn) return;
+      const followId = btn.dataset.leadFollow;
+      const certId = btn.dataset.leadCert;
+      const item = merchantLeadItems.find(entry => entry.id === (followId || certId));
+      if (!item) return;
+      if (followId) {
+        merchantLeadEditingId = item.id;
+        document.getElementById("merchantLeadDialogTitle").textContent = `跟进：${item.company}`;
+        document.getElementById("merchantLeadDialogMeta").textContent = `${item.merchant_type_label || "未指定"} · ${item.category} · ${item.contact}（${item.phone}）`;
+        document.getElementById("merchantLeadDialogStatus").value = item.status || "pending";
+        document.getElementById("merchantLeadDialogNote").value = item.note || "";
+        document.getElementById("merchantLeadDialog").showModal();
+        return;
+      }
+      if (certId) {
+        switchTab("merchant");
+        resetMerchantForm();
+        document.getElementById("merchantPhone").value = item.phone || "";
+        document.getElementById("merchantType").value = item.merchant_type === "store" ? "宠物门店" : "品牌商";
+        document.getElementById("merchantUserQuery").value = item.phone || "";
+        document.getElementById("merchantFormMessage").textContent = `已从招商线索「${item.company}」预填手机号与商家类型，请补充微信 ID 与店铺链接后保存。`;
+        document.getElementById("merchantForm").scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+    });
+    document.getElementById("merchantLeadDialogCancel").addEventListener("click", () => {
+      merchantLeadEditingId = null;
+      document.getElementById("merchantLeadDialog").close();
+    });
+    document.getElementById("merchantLeadFollowForm").addEventListener("submit", async event => {
+      event.preventDefault();
+      if (!merchantLeadEditingId) return;
+      const saveBtn = document.getElementById("merchantLeadDialogSave");
+      saveBtn.disabled = true;
+      try {
+        await api(`/api/admin/merchant-leads/${encodeURIComponent(merchantLeadEditingId)}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            status: document.getElementById("merchantLeadDialogStatus").value,
+            note: document.getElementById("merchantLeadDialogNote").value,
+          }),
+        });
+        document.getElementById("merchantLeadDialog").close();
+        merchantLeadEditingId = null;
+        showToast("跟进状态已保存");
+        await loadMerchantLeads();
+      } catch (error) {
+        showToast(error.message || "保存失败", "error");
+      } finally {
+        saveBtn.disabled = false;
+      }
     });
 
 
@@ -4957,6 +5184,7 @@
       if (multiView === 'templates') openMultiView('templates');
     }
     else if (window.location.hash === "#merchant") switchTab("merchant");
+    else if (window.location.hash === "#merchant-lead") switchTab("merchant-lead");
     else loadItems();
   </script>
 </body>
