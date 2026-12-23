@@ -1949,6 +1949,28 @@
       return parts.length ? parts.join("｜") : "-";
     }
 
+    function uploadedImageIds(payload) {
+      const ids = Array.isArray(payload?.image_ids) ? payload.image_ids.filter(Boolean) : [];
+      return ids.length ? ids : (payload?.image_id ? [payload.image_id] : []);
+    }
+
+    function showUploadedImages(payload) {
+      const imageIds = uploadedImageIds(payload);
+      if (!imageIds.length) return;
+      let imageIndex = 0;
+      const showImage = () => {
+        nodeImagePreview.src = `/api/cat-food/images/${encodeURIComponent(imageIds[imageIndex])}/content`;
+        imageDialogMeta.textContent = `${payload.original_filename || "用户图片"}｜第 ${imageIndex + 1}/${imageIds.length} 张${imageIds.length > 1 ? "｜点击图片查看下一张" : ""}`;
+      };
+      nodeImagePreview.onclick = () => {
+        imageIndex = (imageIndex + 1) % imageIds.length;
+        showImage();
+      };
+      nodeImagePreview.onerror = () => showToast("图片加载失败或文件不存在", "error");
+      showImage();
+      imageDialog.showModal();
+    }
+
     function renderItems(items) {
       summaryEl.textContent = `${items.length} 个待处理节点`;
       rowsEl.innerHTML = "";
@@ -1976,7 +1998,7 @@
           <td>
             <div class="row-actions">
               <button class="small-button secondary" data-action="output" type="button">查看输出</button>
-              ${item.task_payload && item.task_payload.image_id ? '<button class="small-button secondary" data-action="image" type="button">查看图片</button>' : ""}
+              ${uploadedImageIds(item.task_payload).length ? '<button class="small-button secondary" data-action="image" type="button">查看图片</button>' : ""}
               ${item.node_code === "product_standardize" && reviewCandidateId ? '<button class="small-button" data-action="product-review" type="button">审核产品候选</button>' : ""}
               ${item.node_code === "ocr_formula" && item.node_status !== "failed" ? '<button class="small-button" data-action="ocr" type="button">OCR 修改</button>' : ""}
               <button class="small-button secondary" data-action="reextract" type="button">重新抽取</button>
@@ -1992,26 +2014,7 @@
         });
 
         const imageButton = row.querySelector('[data-action="image"]');
-        if (imageButton) {
-          imageButton.addEventListener("click", () => {
-            const payload = item.task_payload || {};
-            const imageIds = Array.isArray(payload.image_ids) && payload.image_ids.length
-              ? payload.image_ids
-              : [payload.image_id];
-            let imageIndex = 0;
-            const showImage = () => {
-              nodeImagePreview.src = `/api/cat-food/images/${encodeURIComponent(imageIds[imageIndex])}/content`;
-              imageDialogMeta.textContent = `${payload.original_filename || "用户图片"}｜第 ${imageIndex + 1}/${imageIds.length} 张｜点击图片查看下一张`;
-            };
-            nodeImagePreview.onclick = () => {
-              imageIndex = (imageIndex + 1) % imageIds.length;
-              showImage();
-            };
-            nodeImagePreview.onerror = () => showToast("图片加载失败或文件不存在", "error");
-            showImage();
-            imageDialog.showModal();
-          });
-        }
+        if (imageButton) imageButton.addEventListener("click", () => showUploadedImages(item.task_payload || {}));
 
         row.querySelector('[data-action="cancel"]').addEventListener("click", async () => {
           if (!window.confirm("确认作废整个编排任务？")) return;
@@ -2097,12 +2100,14 @@
           <td class="payload-cell">${(item.unmatched_names || []).map(escapeHtml).join("<br>") || "原料已全部确认"}</td>
           <td class="muted">${escapeHtml(item.node_updated_at)}</td>
           <td><div class="row-actions">
+            <button class="small-button secondary" data-action="formal-image" type="button" ${uploadedImageIds(item.task_payload).length ? "" : "disabled title=\"没有上传图片\""}>查看用户上传图片</button>
             <button class="small-button secondary" data-action="formal-product" type="button">确认产品</button>
             <button class="small-button secondary" data-action="formal-formula" type="button">确认配方</button>
             <button class="small-button secondary" data-action="formal-ingredients" type="button">审核原料</button>
             <button class="small-button secondary" data-action="formal-reextract" type="button">重新抽取</button>
             <button class="small-button" data-action="formal-run" type="button" ${item.can_formalize ? "" : "disabled"}>${item.recalculation_pending ? "已登记重算" : "申请正式重算"}</button>
           </div></td>`;
+        row.querySelector('[data-action="formal-image"]').addEventListener("click", () => showUploadedImages(item.task_payload || {}));
         const productButton = row.querySelector('[data-action="formal-product"]');
         if (productButton) productButton.addEventListener("click", () => {
           focusedProductReview = item.product_review_candidate_id
