@@ -81,23 +81,98 @@ def _ingredient_origins(text):
     return tokens
 
 
-def _source_position(item, ingredient_text):
+def _compound_parts(token):
+    match = re.match(r"^([^（(\[【]+)[（(\[【](.*)[）)\]】]$", token)
+    if not match:
+        return None
+    children = _ingredient_origins(match.group(2))
+    # Parenthesized annotations such as “来源鸡蛋” are not compound groups.
+    if len(children) < 2:
+        return None
+    return match.group(1), children
+
+
+def _compound_estimates(text):
+    tokens = _ingredient_origins(text)
+    known = 0.0
+    unknown = []
+    for rank, token in enumerate(tokens, 1):
+        header = re.split(r"[(（\[【]", token, maxsplit=1)[0]
+        pct = re.search(r"(\d+(?:\.\d+)?)\s*[%％]", header)
+        if pct:
+            value = float(pct.group(1)) / 100
+            if not 0 <= value <= 1:
+                raise ValueError(f"原料比例无效: {header}")
+            known += value
+        else:
+            unknown.append((rank, token))
+    if not any(_compound_parts(token) for _, token in unknown):
+        return {}
+    if known > 1.000001:
+        raise ValueError("已标注的原料比例合计超过100%，无法估算")
+    remainder = max(0.0, 1.0 - known)
+    denominator = sum(_position_weight(rank) for rank, _ in unknown)
+    estimates = {}
+    for rank, token in unknown:
+        parts = _compound_parts(token)
+        if parts and denominator:
+            fraction = 0.5 * remainder * _position_weight(rank) / denominator
+            estimates[rank] = {
+                "parent_ingredient": parts[0], "rank": rank,
+                "estimated_fraction": fraction, "scenario_low": 0.0,
+                "scenario_high": min(remainder, 2 * fraction),
+                "child_count": len(parts[1]),
+                "method": "remaining_half_rank_weight_v1",
+                "assumptions": "已标注比例从100%扣除；未标注项按顺位权重分配一半剩余量，另一半保留；组内均分。",
+            }
+    return estimates
+
+
+def _source_position(item, ingredient_text, estimates=None):
     raw = str(item.get("raw_name") or "").strip()
     for rank, token in enumerate(_ingredient_origins(ingredient_text), 1):
         header = re.split(r"[(（\[【]", token, maxsplit=1)[0]
         clean = re.sub(r"\d+(?:\.\d+)?\s*[%％]|\s+", "", header)
         if raw and raw == clean:
             return {"rank": rank, "raw_name": raw, "position_origin": "standardized_source"}
-        if raw and raw in token[len(header):]:
+        parts = _compound_parts(token)
+        if not parts or not raw:
+            continue
+        children = parts[1]
+        matches = [child for child in children if raw == re.sub(
+            r"\d+(?:\.\d+)?\s*[%％]|\s+", "", re.split(r"[(（\[【]", child, maxsplit=1)[0])]
+        if matches:
             percentage = re.search(r"(\d+(?:\.\d+)?)\s*[%％]", header)
-            # Unknown compound amounts must not silently become a default weight.
-            if not percentage:
+            estimate = (estimates or {}).get(rank)
+            if percentage:
+                fraction = float(percentage.group(1)) / 100
+                origin = "compound_parent_cap"
+            elif estimate:
+                fraction = estimate["estimated_fraction"]
+                origin = "compound_parent_estimated"
+            else:
                 raise ValueError(f"复合原料子成分缺少父原料比例，无法评分: {raw}")
-            fraction = float(percentage.group(1)) / 100
-            if not 0 < fraction <= 1:
+            if not 0 <= fraction <= 1:
                 raise ValueError(f"复合原料比例无效: {header}")
+            explicit = []
+            for child in children:
+                child_header = re.split(r"[(（\[【]", child, maxsplit=1)[0]
+                child_pct = re.search(r"(\d+(?:\.\d+)?)\s*[%％]", child_header)
+                explicit.append(float(child_pct.group(1)) / 100 if child_pct else None)
+            if not percentage and any(value is not None for value in explicit):
+                raise ValueError(f"未标注总比例的原料组包含已标注子比例，需人工核对: {header}")
+            explicit_sum = sum(value for value in explicit if value is not None)
+            if explicit_sum > fraction + 1e-9:
+                raise ValueError(f"复合原料子比例之和超过父比例，需人工核对: {header}")
+            child_index = children.index(matches[0])
+            missing_count = sum(value is None for value in explicit)
+            child_amount = explicit[child_index]
+            if child_amount is None:
+                child_amount = (fraction - explicit_sum) / missing_count
+            child_share = child_amount / fraction if fraction else 0.0
             return {"rank": rank, "raw_name": raw, "parent_ingredient": header,
-                    "parent_fraction": fraction, "position_origin": "compound_parent_cap"}
+                    "parent_fraction": fraction, "child_share": child_share,
+                    "position_origin": origin}
     rank = item.get("position")
     if not rank or int(rank) <= 0:
         raise ValueError(f"标准化原料缺少顺位: {raw}")
@@ -117,6 +192,8 @@ def build_science_payload(
     missing: list[dict[str, Any]] = []
     used_ids: list[str] = []
     eligible_count = 0
+    estimates = _compound_estimates(ingredient_text)
+    used_estimates = {}
 
     for item in items:
         if item.get("is_ignored"):
@@ -143,6 +220,9 @@ def build_science_payload(
         attributes = _json_object(profile.get("domain_attributes_json"))
         name = str(item.get("standard_name") or item.get("raw_name") or standard_id)
         category = profile_category
+        origin = _source_position(item, ingredient_text, estimates)
+        if origin.get("position_origin") == "compound_parent_estimated":
+            used_estimates[origin["rank"]] = estimates[origin["rank"]]
         if category in {"fiber", "prebiotic"}:
             category_label = "益生元" if category == "prebiotic" else "膳食纤维"
             detail = {
@@ -160,7 +240,6 @@ def build_science_payload(
                     if value in PREBIOTIC_FUNCTION_LABELS
                 ],
             }
-            origin = _source_position(item, ingredient_text)
             scoring_items.append({"tag_name": name, "standard_ingredient_id": standard_id,
                                   **origin, "detail": detail})
             details.setdefault(name, detail)
@@ -173,12 +252,15 @@ def build_science_payload(
             mapped = STARCH_CATEGORY_MAP.get(starch_category)
             if mapped:
                 category_label, base_score = mapped
-                weight = _position_weight(item.get("position"))
+                weight = _position_weight(origin["rank"])
+                if origin.get("parent_fraction") is not None:
+                    weight *= origin["parent_fraction"] * origin.get("child_share", 1)
                 starch_items.append(
                     {
                         "ingredient_name": name,
                         "standard_ingredient_id": standard_id,
-                        "rank": int(item.get("position") or 0),
+                        "rank": origin["rank"],
+                        "position_origin": origin["position_origin"],
                         "weight": weight,
                         "category": category_label,
                         "category_code": starch_category,
@@ -197,6 +279,7 @@ def build_science_payload(
         "ingredient_tag_detail": details,
         "ingredient_scoring_items": scoring_items,
         "position_schema_version": 1,
+        "compound_estimates": list(used_estimates.values()),
     }
     versions = sorted((str(item.get("standard_ingredient_id") or f"proxy:{item.get('position')}"),
                        (profiles.get(str(item.get("standard_ingredient_id") or "")) or

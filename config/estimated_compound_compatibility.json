@@ -1,0 +1,17 @@
+{
+  "description": "Preserve unchanged pre-estimation publications until their input or scoring knowledge changes.",
+  "changed_files": {
+    "services/fiber_science_materialization_service.py": {
+      "previous": "38f6713aa4915157ada8b8949bce2230cae08fa3053a2c149867bc7c3c03bbe9",
+      "current": "ed15b1d51153b9409fd376546d5c3bf332630adbe1b6057f25546796a54c5c19"
+    },
+    "services/formula_calculation_service.py": {
+      "previous": "ac82c4bec2815b0c1d1e713a43c776d3f2ce148f2c1d1c2526319c44108ec4eb",
+      "current": "6923c7fe065e904d47858a4bd66f6dc806326c6207ed88411a64f005a7e35b8c"
+    },
+    "vendor/feature_score_pipeline/scripts/fiber_remark_score.py": {
+      "previous": "3a510a012d6f747bbcb6de492a535661f6ff841a1fdeb4ed66c74d95a6f57ba5",
+      "current": "6e0d40fd5567ee04ef3b05d4a4e3fda215dd4837e31889651f4f4f506d0b5285"
+    }
+  }
+}

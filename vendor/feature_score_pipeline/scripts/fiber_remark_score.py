@@ -862,7 +862,7 @@ def compute_scores(raw_ingredient_text: str, ingredient_feature_json: Dict[str, 
             matched_ing = entry.get("raw_name")
             weight = get_rank_weight(rank)
             if entry.get("parent_fraction") is not None:
-                weight *= float(entry["parent_fraction"])
+                weight *= float(entry["parent_fraction"]) * float(entry.get("child_share", 1))
         else:
             matched_ing, rank = find_best_match_rank(tag_name, ingredient_list)
             if rank is None:
@@ -900,6 +900,7 @@ def compute_scores(raw_ingredient_text: str, ingredient_feature_json: Dict[str, 
             "position_origin": entry.get("position_origin", "legacy_name_match"),
             "parent_ingredient": entry.get("parent_ingredient"),
             "parent_fraction": entry.get("parent_fraction"),
+            "child_share": entry.get("child_share"),
         })
 
     p_form = round4(total["p_form"])

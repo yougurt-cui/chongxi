@@ -192,3 +192,25 @@ def test_reference_rebind_rejects_concurrent_input_edit():
         with pytest.raises(calc.CalculationSuperseded, match='输入'):
             calc.begin('task', 3, _input={}, _dependencies={'scoring': 'same', 'risk_reference': 'new'}, _expected_run_id=1)
     conn.commit.assert_not_called()
+
+
+def test_rollout_keeps_legacy_dependency_valid_without_relabeling(monkeypatch):
+    monkeypatch.setenv('CHONGXI_VERSIONED_CALCULATION', '1')
+    monkeypatch.setattr(calc, '_last_dependency_scan', 0)
+    conn, cur = connection()
+    cur.fetchall.return_value = []
+    with patch.object(calc, 'dependency_fingerprint', return_value='new'), \
+         patch.object(calc, 'algorithm_fingerprint', return_value='old-algorithm'), \
+         patch.object(calc, 'dependency_components', return_value={'scoring': 'old'}), \
+         patch.object(calc, 'connect', return_value=conn), \
+         patch.object(calc, 'requeue_formulas') as requeue:
+        calc.reconcile_dependencies()
+    sql, args = cur.execute.call_args.args
+    assert 'NOT IN (%s,%s)' in sql
+    assert args == ('new', calc.digest({'scoring': 'old'}))
+    requeue.assert_called_once_with([], invalidate=True)
+
+
+def test_compatibility_manifest_matches_exact_previous_algorithm():
+    assert calc.algorithm_fingerprint(compatible=True) == 'b039e6dc1fb5fab9d8c8afca35961d6437f3277fa407ccead8735aeef6700b6e'
+    assert calc.algorithm_fingerprint() != calc.algorithm_fingerprint(compatible=True)

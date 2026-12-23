@@ -261,6 +261,8 @@ def build_analysis_reply(user_id, conversation, state, context):
         lines.append(f'**{item["left"]} 与 {item["right"]} · 对比**\n' + item['text'])
     ask_recommendation = confirm_slot == RECOMMEND_SLOT
     prompt = '是否需要根据上述内容推荐新粮？' if ask_recommendation else '你家猫已经在吃这款粮了吗？'
+    if any('estimated_compound_fraction' in item.get('quality_flags', []) for item in subjects):
+        lines.insert(0, '配方画像：含估算。部分原料组未注明比例，相关结果可能随实际比例变化。')
     if any(item.get('result_stage') == 'provisional' for item in subjects):
         lines.insert(0, '初算结果（待核对）：基于当前配方资料计算，核对后可能更新。')
     lines.append(prompt)

@@ -136,6 +136,8 @@ def product_evidence(subjects, profiles):
             entry['summary'] = re.sub(
                 r'[，；]?(?:不代表不达标或一定不适合|不代表不达标|不一定不适合)[。]?',
                 '', entry.get('summary') or '').strip()
+        if 'estimated_compound_fraction' in (subject.get('quality_flags') or []):
+            assessment.setdefault('data_notes', []).append({'dimension': None, 'text': '配方画像含估算：部分原料组未注明比例，相关结果可能随实际比例变化。'})
         products.append({
             'id': f'product:{index}', 'formula_id': fid, 'label': subject.get('label') or '所选产品',
             'roles': subject.get('roles') or ['selected'],
@@ -171,11 +173,13 @@ def compare_products(products, *, history_to_current=False):
                         and bool(left.get('feature_version') and left.get('portrait_version')))
         if 'provisional' in {left['status'], right['status']} and not left.get('calculation_version'):
             same_version = False
+        estimated = any('estimated_compound_fraction' in (p.get('quality_flags') or []) for p in (left, right))
         dimensions = []
         right_dims = {d['key']: d for d in right['dimensions']}
         for a in left['dimensions']:
             b = right_dims.get(a['key']) or {}
-            valid = (same_version and a['score'] is not None and b.get('score') is not None
+            valid = (same_version and not (estimated and a['key'] in {'fiber', 'prebiotic', 'carbohydrate'})
+                     and a['score'] is not None and b.get('score') is not None
                      and a['scale_max'] == b.get('scale_max') and a['direction'] == b.get('direction'))
             dimensions.append({'key': a['key'], 'title': a['title'], 'left': a, 'right': b,
                                'delta': round(b['score'] - a['score'], 4) if valid else None,
@@ -184,7 +188,7 @@ def compare_products(products, *, history_to_current=False):
                             'left_label': left['label'], 'right_label': right['label'],
                             'status': 'comparable' if same_version and any(d['status'] == 'comparable' for d in dimensions) else 'not_comparable',
                             'dimensions': dimensions,
-                            'note': '分值为配方结构指标，不是营养含量或实际健康效果。' if same_version else '资料或计算版本不一致，暂不计算差值。'})
+                            'note': ('部分原料比例为估算，纤维、益生元和碳水维度暂不作精确比较。' if estimated else '分值为配方结构指标，不是营养含量或实际健康效果。') if same_version else '资料或计算版本不一致，暂不计算差值。'})
     return comparisons
 
 

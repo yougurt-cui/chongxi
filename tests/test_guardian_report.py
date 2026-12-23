@@ -70,6 +70,30 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(comparison['status'], 'not_comparable')
         self.assertTrue(all(x['delta'] is None for x in comparison['dimensions']))
 
+    def test_estimated_portrait_is_labeled_and_sensitive_dimensions_are_not_compared(self):
+        subjects = [{'formula_id': 1, 'portrait': portrait(),
+                     'quality_flags': ['estimated_compound_fraction']},
+                    {'formula_id': 2, 'portrait': portrait(2, fiber_score=4)}]
+        data = self.build(subjects)['result']['guardian_report']['feeding']
+        self.assertTrue(any('估算' in item['text'] for item in data['products'][0]['data_notes']))
+        comparison = data['comparisons'][0]
+        for item in comparison['dimensions']:
+            if item['key'] in {'fiber', 'prebiotic', 'carbohydrate'}:
+                self.assertIsNone(item['delta'])
+                self.assertEqual(item['status'], 'not_comparable')
+        self.assertIn('估算', comparison['note'])
+
+    def test_estimated_current_food_reply_is_labeled(self):
+        p = portrait()
+        p.update(result_stage='official', result_id='27', quality_flags=['estimated_compound_fraction'])
+        context = {'food_analysis_scope': 'current',
+                   'current_food': {'formula_id': 1, 'brand': '测试牌', 'product_name': '鸡肉乳鸽'},
+                   'food_analysis': {'product': {'formula_id': 1}, 'product_portrait': p}}
+        with patch.object(flow, 'load_health_mappings', return_value=health_fixtures.knowledge()):
+            reply = flow.build_analysis_reply('u1', {'pet_id': None},
+                {'conversation_id': 'c1', 'slots': {}}, context)
+        self.assertIn('配方画像：含估算', reply['reply'])
+
     def test_provisional_upload_cannot_borrow_official_identity_or_market_rank(self):
         data = self.build([{'formula_id': 1, 'label': '上传图片', 'portrait': portrait(),
                             'result_stage': 'provisional', 'result_id': 88, 'quality_flags': ['pending_identity']}],

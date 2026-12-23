@@ -52,7 +52,7 @@ def input_fingerprint(row):
 
 
 @lru_cache(maxsize=1)
-def algorithm_fingerprint():
+def algorithm_fingerprint(compatible=False):
     root = Path(__file__).resolve().parents[1]
     paths = list((root / 'vendor/feature_score_pipeline').rglob('*.py'))
     paths += [root / 'scripts/run_formula_phase.py',
@@ -64,10 +64,22 @@ def algorithm_fingerprint():
               root / 'services/formula_incremental_service.py',
               root / 'services/catfood_standardization_service.py',
               root / 'services/formula_calculation_service.py']
-    return digest([(str(p.relative_to(root)), hashlib.sha256(p.read_bytes()).hexdigest()) for p in sorted(paths)])
+    hashes = {str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(paths)}
+    if compatible:
+        manifest_path = root / 'config/estimated_compound_compatibility.json'
+        try:
+            manifest = json.loads(manifest_path.read_text())
+            changed = manifest['changed_files']
+            if not changed or any(hashes.get(path) != pair['current'] for path, pair in changed.items()):
+                return None
+            for path, pair in changed.items():
+                hashes[path] = pair['previous']
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+    return digest(sorted(hashes.items()))
 
 
-def dependency_components():
+def dependency_components(algorithm_override=None):
     """Conservative first release: include all editable scoring knowledge.
 
     Changes invalidate results even when an administrator edits SQL directly.
@@ -91,7 +103,7 @@ def dependency_components():
                     values[table] = sorted(rows, key=dumps)
                 else:
                     values[table] = None
-    scoring = digest({'algorithm': algorithm_fingerprint(), 'knowledge': values,
+    scoring = digest({'algorithm': algorithm_override or algorithm_fingerprint(), 'knowledge': values,
                       'nutrition_standard': os.getenv('CHONGXI_NUTRITION_STANDARD_VERSION', 'current-v1')})
     values = {}
     with pymysql.connect(**get_feature_mysql_config(), cursorclass=pymysql.cursors.DictCursor) as conn:
@@ -255,6 +267,28 @@ def capture_bundle(formula_id, batch_id, run):
                 support_reason_tags,fat_detail_tags
                 FROM sku_risk_score_result WHERE formula_id=%s AND batch_id=%s''', (formula_id, batch_id))
             risk_rows = cur.fetchall()
+            cur.execute("SELECT raw_ingredient_text, ingredient_feature_json FROM catfood_fiber_feature_json WHERE formula_id=%s", (formula_id,))
+            fiber_source = cur.fetchone() or {}
+    feature_json = decoded(fiber_source.get('ingredient_feature_json'), {})
+    estimates = feature_json.get('compound_estimates') or []
+    sensitivity = None
+    if estimates:
+        # This probes the existing fiber model, not the whole downstream portrait.
+        from copy import deepcopy
+        from vendor.feature_score_pipeline.scripts.fiber_remark_score import compute_scores
+        scenarios = {}
+        for scenario in ('scenario_low', 'scenario_high'):
+            candidate = deepcopy(feature_json)
+            fractions = {entry['rank']: entry[scenario] for entry in estimates}
+            for entry in candidate.get('ingredient_scoring_items') or []:
+                if entry.get('position_origin') == 'compound_parent_estimated':
+                    entry['parent_fraction'] = fractions[entry['rank']]
+            score = compute_scores(fiber_source.get('raw_ingredient_text') or '', candidate)
+            scenarios[scenario] = {key: score.get(key) for key in
+                                   ('p_total_score', 'q_total_score', 'p_form_score', 'p_bulk_score',
+                                    'p_buffer_score', 'q_feed_score', 'q_scfa_score')}
+        sensitivity = {'scope': 'fiber_model_only', 'scenarios': scenarios,
+                       'note': '仅测试纤维模型的两组假设，并非完整画像或风险结果的置信区间。'}
     risks = []
     for row in risk_rows:
         model = row['score_model_version']
@@ -270,12 +304,14 @@ def capture_bundle(formula_id, batch_id, run):
         raise ValueError('本次计算的风险结果尚未完整生成')
     portrait['calculation_version'] = run['dependency_fingerprint']
     flags = list(decoded(decoded(run['input_json'], {}).get('quality_flags_json'), []))
+    if estimates and 'estimated_compound_fraction' not in flags:
+        flags.append('estimated_compound_fraction')
     flags.extend('invalid_score:' + field for field in
                  ('protein_quality_score', 'protein_score', 'fat_score', 'fiber_score', 'carb_score', 'prebiotic_score')
                  if rows[0].get(field) is not None and features[field] is None)
     return {'portrait': portrait, 'nutrition': snapshot_nutrition(decoded(run['input_json'], {})),
             'features': {**features, 'source_feature_id': rows[0]['id']}, 'risks': risks,
-            'quality_flags': flags,
+            'quality_flags': flags, 'compound_estimates': estimates, 'estimate_sensitivity': sensitivity,
             'input_fingerprint': run['input_fingerprint'], 'calculation_version': run['dependency_fingerprint']}
 
 
@@ -546,12 +582,17 @@ def reconcile_dependencies():
         return
     _last_dependency_scan = time.monotonic()
     dep = dependency_fingerprint()
+    # During this compatible rollout, an unchanged old algorithm remains valid
+    # for existing snapshots. Still invalidate when knowledge/reference data or
+    # any other scoring file changes, and never label old snapshots as new.
+    previous_algorithm = algorithm_fingerprint(compatible=True)
+    compatible = digest(dependency_components(algorithm_override=previous_algorithm)) if previous_algorithm else dep
     with connect() as conn:
         with conn.cursor() as cur:
             cur.execute('''SELECT c.formula_id FROM formula_calculation_current c
                 JOIN formula_calculation_run r ON r.id=c.requested_run_id
-                WHERE r.dependency_fingerprint<>%s AND c.invalidated=0
-                  AND r.status='published' LIMIT 20''', (dep,))
+                WHERE r.dependency_fingerprint NOT IN (%s,%s) AND c.invalidated=0
+                  AND r.status='published' LIMIT 20''', (dep, compatible))
             ids = [r['formula_id'] for r in cur.fetchall()]
     requeue_formulas(ids, invalidate=True)
 
@@ -564,6 +605,8 @@ def submission_reply(submission, current_formula_id=None):
     name = ' '.join(filter(None, [submission.get('recognized_brand') or submission.get('claimed_brand'),
                                  submission.get('recognized_product_name') or submission.get('claimed_product_name')]))
     lines = [f"{name}：{'初算结果（待核对）' if provisional else '正式结果'}", target.get('summary') or '已有可用的配方数据。']
+    if 'estimated_compound_fraction' in (bundle.get('quality_flags') or []):
+        lines.append('配方画像：含估算。部分原料组未注明比例，相关结果可能随实际比例变化。')
     if provisional:
         lines.append('基于当前上传资料计算，核对后可能更新；暂不据此认定商品身份。')
     current = load_product_portraits([current_formula_id]).get(int(current_formula_id)) if current_formula_id else None

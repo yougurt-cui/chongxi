@@ -28,7 +28,7 @@ class FiberSourcePositionTest(unittest.TestCase):
         feature = self.payload('菊苣菊糖', '菊苣根粉', 3, text, 'prebiotic')
         detail = compute_scores(text, feature)['score_detail_json'][0]
         self.assertEqual(detail['rank'], 2)
-        self.assertEqual(detail['weight'], 0.06)
+        self.assertAlmostEqual(detail['weight'], 0.02)
         self.assertEqual(detail['parent_fraction'], 0.06)
         self.assertEqual(detail['position_origin'], 'compound_parent_cap')
 
@@ -39,9 +39,27 @@ class FiberSourcePositionTest(unittest.TestCase):
         self.assertEqual(result['rank'], 8)
         self.assertEqual(result['weight'], 0.6)
 
-    def test_unknown_compound_amount_requires_review(self):
-        with self.assertRaisesRegex(ValueError, '父原料比例'):
-            self.payload('菊糖', '菊苣根粉', 3, '肉、冻干(鸡肉、菊糖)')
+    def test_unknown_compound_amount_is_estimated_and_recorded(self):
+        text = '肉、冻干(鸡肉、菊糖)'
+        feature = self.payload('菊糖', '菊苣根粉', 3, text)
+        entry = feature['ingredient_scoring_items'][0]
+        estimate = feature['compound_estimates'][0]
+        self.assertEqual(entry['position_origin'], 'compound_parent_estimated')
+        self.assertEqual(entry['child_share'], .5)
+        self.assertEqual(estimate['scenario_low'], 0)
+        self.assertEqual(estimate['scenario_high'], 2 * estimate['estimated_fraction'])
+        self.assertAlmostEqual(compute_scores(text, feature)['score_detail_json'][0]['weight'],
+                               estimate['estimated_fraction'] * .5)
+
+    def test_explicit_child_percentages_are_preserved(self):
+        text = '鱼50%(白鱼26%、鱼子3%、菊糖)、肉'
+        feature = self.payload('菊糖', '菊苣根粉', 4, text)
+        detail = compute_scores(text, feature)['score_detail_json'][0]
+        self.assertAlmostEqual(detail['weight'], 1.2 * .21)
+
+    def test_mixed_unknown_parent_with_explicit_child_requires_review(self):
+        with self.assertRaisesRegex(ValueError, '人工核对'):
+            self.payload('菊糖', '菊苣根粉', 3, '肉、冻干(鸡肉10%、菊糖)')
 
     def test_legacy_unmatched_does_not_silently_score(self):
         with self.assertRaisesRegex(ValueError, '未匹配'):

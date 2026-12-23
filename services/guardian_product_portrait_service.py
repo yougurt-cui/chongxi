@@ -147,7 +147,13 @@ def compare_portraits(current, target):
         result['note'] = '两款粮的计算规则版本不同，更新到同一版本后再比较。'
         return result
     result.update(current_formula_id=current['formula_id'], target_formula_id=target['formula_id'])
+    estimated = any('estimated_compound_fraction' in (p.get('quality_flags') or []) for p in (current, target))
+    if estimated:
+        result['note'] = '部分原料比例为估算，纤维、益生元和碳水维度暂不作精确比较。'
     for field, (label, maximum, name) in PORTRAIT_DIMENSIONS.items():
+        if estimated and name in {'fiber', 'prebiotic', 'carbohydrate'}:
+            result['missing_dimensions'].append(label)
+            continue
         a, b = (current.get('dimensions') or {}).get(name, {}), (target.get('dimensions') or {}).get(name, {})
         old = _portrait_score(a.get('score'), field, maximum)
         new = _portrait_score(b.get('score'), field, maximum)
@@ -177,6 +183,8 @@ def portrait_comparison_text(comparison):
     for key, title in [('common', '共同特点'), ('complements', '可补足的方面'), ('shortcomings', '潜在短板')]:
         texts = [item['text'] for item in comparison[key]]
         lines.append(title + '：' + ('；'.join(texts) if texts else '现有画像未发现明确证据'))
+    if comparison.get('note') and '估算' in comparison['note']:
+        lines.append(comparison['note'])
     if comparison['missing_dimensions']:
         lines.append('画像缺项：' + '、'.join(comparison['missing_dimensions']))
     return '\n'.join(lines)
