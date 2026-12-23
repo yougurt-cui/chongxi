@@ -116,18 +116,19 @@ def product_evidence(subjects, profiles):
         fid, portrait = subject.get('formula_id'), subject.get('portrait') or {}
         profile = profiles.get(fid) or {}
         provisional = subject.get('result_stage') == 'provisional'
+        estimated = 'estimated_compound_fraction' in (subject.get('quality_flags') or [])
         usable = not provisional and _same_portrait(profile, portrait)
         if usable:
             assessment = profile.get('standalone_assessment') or {}
             structure = profile.get('structure_profile') or {}
             source = {'table': TABLE, 'formula_id': fid, 'version': profile['version'],
                       'source_data_hash': profile['source_data_hash'], 'versions': profile.get('versions') or {}}
-        elif provisional and portrait:
+        elif (provisional or estimated) and portrait:
             strengths, cautions, notes = build_assessment(portrait, {})
             assessment = {'strengths': strengths, 'cautions': cautions, 'data_notes': notes}
             structure = {}
             source = {'table': 'calculation_result_snapshot', 'result_id': subject.get('result_id'),
-                      'result_stage': 'provisional', 'version': portrait.get('calculation_version')}
+                      'result_stage': subject.get('result_stage'), 'version': portrait.get('calculation_version')}
         else:
             assessment, structure, source = {}, {}, None
         # Clean legacy display copy without changing the stored evidence or hash.
@@ -143,16 +144,16 @@ def product_evidence(subjects, profiles):
             'roles': subject.get('roles') or ['selected'],
             'brand': (profile.get('product') or {}).get('brand') if usable else None,
             'community_brand': ((profile.get('product') or {}).get('brand') if usable else
-                                portrait.get('brand') if provisional else None),
-            'status': 'provisional' if provisional and portrait else 'ready' if usable else 'unavailable',
+                                portrait.get('brand') if provisional or estimated else None),
+            'status': 'provisional' if provisional and portrait else 'ready' if usable or (estimated and portrait) else 'unavailable',
             'result_stage': subject.get('result_stage') or portrait.get('result_stage'),
             'result_id': subject.get('result_id'), 'quality_flags': subject.get('quality_flags') or [],
             'structure': structure, 'strengths': assessment.get('strengths') or [],
             'cautions': assessment.get('cautions') or [], 'data_notes': assessment.get('data_notes') or [],
-            'dimensions': _dimensions(portrait) if usable or provisional else [],
+            'dimensions': _dimensions(portrait) if usable or provisional or estimated else [],
             'feature_version': portrait.get('feature_version'), 'portrait_version': portrait.get('portrait_version'),
             'calculation_version': portrait.get('calculation_version'), 'source': source,
-            'note': ('初算结果，核对后可能更新；商品身份尚未确认。' if provisional else '' if usable else
+            'note': ('初算结果，核对后可能更新；商品身份尚未确认。' if provisional else '配方画像含估算，补充实际比例后可能更新。' if estimated and portrait else '' if usable else
                      '统一产品画像缺失或与当前计算结果不一致，暂不能给出本产品的优势与留心点。'),
         })
     return products

@@ -83,6 +83,17 @@ class ReportTest(unittest.TestCase):
                 self.assertEqual(item['status'], 'not_comparable')
         self.assertIn('估算', comparison['note'])
 
+    def test_estimated_publication_works_before_market_profile_exists(self):
+        with patch.object(report, 'load_profiles', return_value={}):
+            data = self.build([{'formula_id': 1, 'label': '粮1', 'portrait': portrait(),
+                                'result_stage': 'official', 'result_id': '27',
+                                'quality_flags': ['estimated_compound_fraction']}])['result']['guardian_report']
+        product = data['feeding']['products'][0]
+        self.assertEqual(product['status'], 'ready')
+        self.assertEqual(product['source']['table'], 'calculation_result_snapshot')
+        self.assertTrue(product['dimensions'])
+        self.assertIn('估算', product['note'])
+
     def test_estimated_current_food_reply_is_labeled(self):
         p = portrait()
         p.update(result_stage='official', result_id='27', quality_flags=['estimated_compound_fraction'])
