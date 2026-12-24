@@ -9,13 +9,16 @@ CHOICE_SLOT = 'food_subject_choice'
 ROLES = {'habitual', 'current', 'history', 'trial', 'uploaded', 'context', 'named'}
 SPECIAL = {'habitual', 'trial', 'uploaded'}
 TRIAL_QUESTION = '先分析试吃粮'
+TRIAL_DAILY_SLOT = '_trial_daily_food'
+TRIAL_CONTEXT_SLOT = '_trial_comparison_context'
+DAILY_QUESTION = '你家猫咪平时吃的是哪款粮？直接回复品牌或商品名称就可以。\n例如：\n【蓝氏】 【鲜朗】 【网易严选】 【皇家】。'
 
 
 def _role(text):
     s = text.strip(' 的，,。？！?！')
     if re.search(r'试用|试吃|试粮|小样|试用装', s): return 'trial'
     if re.search(r'上传|投稿|发的(?:图|照片)|照片里|图片里', s): return 'uploaded'
-    if re.search(r'常吃|经常吃|平时吃|一直吃|长期吃|日常吃|平常吃|常喂|平时喂|一直喂|经常喂|长期喂|平常喂|天天喂|每天吃|每天喂', s): return 'habitual'
+    if re.search(r'常吃|经常吃|平时吃|一直吃|长期吃|日常吃|日常(?:口粮|猫粮|粮食|粮)|平常吃|常喂|平时喂|一直喂|经常喂|长期喂|平常喂|天天喂|每天吃|每天喂', s): return 'habitual'
     if re.search(r'当前|现在|目前|正在|在吃|在喂', s): return 'current'
     if re.search(r'历史|以前|之前|过去|原来|上次吃|曾经|吃过', s): return 'history'
     if s in {'新粮','新猫粮','旧粮','原粮'} or re.search(r'新买|刚买|准备买', s) or re.fullmatch(r'(?:这|那|前|后)(?:个|款|种|袋|包|者)?(?:粮|猫粮|产品|食品)?', s): return 'context'
@@ -25,10 +28,10 @@ def _role(text):
 def parse_comparison(message, model=None, context=None):
     """Return two quoted roles; generic/new-product references never become identities."""
     text = str(message or '').strip()
-    if not re.search(r'对比|比较|区别|差异|哪个好|哪款好', text): return None
+    if not re.search(r'对比|比较|区别|差异|哪个好|哪款好|(?:和|与).{1,40}比(?:呢|吗|一下)?[？?。！!]*$', text): return None
     # Do not intercept normal current/history comparison or ordinary two-name lookup.
     query = re.sub(r'^(?:请|帮我|麻烦)?(?:帮我)?(?:对比|比较)(?:一下|下)?\s*', '', text)
-    query = re.sub(r'(?:有什么区别|有何区别|的区别|区别|差异|哪个好|哪款好|对比一下|比较一下)[？?。！!]*$', '', query).strip()
+    query = re.sub(r'(?:有什么区别|有何区别|的区别|区别|差异|哪个好|哪款好|对比一下|比较一下|比(?:呢|吗|一下)?)[？?。！!]*$', '', query).strip()
     parts = [p.strip() for p in re.split(r'\s*(?:和|与| versus | vs\.? | VS |、)\s*', query) if p.strip()]
     fallback = None
     if len(parts) == 2:
@@ -127,19 +130,40 @@ def resolve(request, context, lookup):
         if subject.get('provided_name'):
             role='named'
         if role in {'habitual','history','current'}:
+            trial_context = any(s.get('role') == 'trial' for s in request['subjects'])
+            saved = context.get('trial_daily_food') if trial_context and role in {'habitual', 'current'} else None
+            if saved and saved.get('formula_id'):
+                subject['resolved'] = {**saved, 'confirmed_by': 'conversation'}
+                continue
+            if (trial_context and role in {'habitual', 'current'}
+                    and (not request.get('pet_id') or not (context.get('current_food') or {}).get('formula_id'))):
+                return needs_text_reply(request,index,DAILY_QUESTION)
             if not request.get('pet_id'):
                 return needs_text_reply(request,index,'还没有选择宠物，请先选择宠物查看口粮记录，或直接提供这款粮的完整产品名称。')
             choices=diet_candidates(context,role)
             if role=='current' and len(choices)==1 and not subject.get('semantic_candidate'):
                 subject['resolved']={**choices[0],'confirmed_by':'profile'};continue
+            if (trial_context and role=='habitual' and len(choices)==1
+                    and choices[0]['source']=='profile_current_food' and not subject.get('semantic_candidate')):
+                subject['resolved']={**choices[0],'confirmed_by':'profile'};continue
             if choices:
                 label='常吃的粮' if role=='habitual' else '历史粮' if role=='history' else '当前粮'
                 return choice_reply(request,index,choices,f'你说的{label}是哪一款？请从口粮记录中选择。')
+            if trial_context and role in {'habitual', 'current'}:
+                return needs_text_reply(request,index,DAILY_QUESTION)
             if context.get('diet_history_status')=='unavailable' and role!='current':
                 return needs_text_reply(request,index,'口粮记录暂时无法读取，请稍后重试，或提供这款粮的完整名称。')
             return needs_text_reply(request,index,'口粮记录中没有能确认的对应粮款，请提供完整产品名称。')
         if role=='trial':
-            # Activity claims and uploads do not establish a formula-level trial identity.
+            choices=context.get('trial_food_choices') or []
+            if len(choices) == 2:
+                named=[item for item in choices if any(flavor in subject['text'] and flavor in item['label']
+                                                       for flavor in ('鳕鱼', '鹿肉'))]
+                if len(named) == 1:
+                    subject['resolved']={**named[0], 'confirmed_by':'explicit_trial_name'}
+                    continue
+                return choice_reply(request,index,choices,'想和日常粮对比哪款试吃粮？请选择。')
+            # Uploads alone do not establish a formula-level trial identity.
             return needs_text_reply(request,index,'试用粮具体是哪一款？请提供品牌和完整产品名称；上传记录不会自动视为试用记录。')
         if role=='uploaded':
             choices=[]

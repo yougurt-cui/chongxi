@@ -16,6 +16,7 @@ class IngredientChatRoute(unittest.TestCase):
   self.mock(chat,'_save_state')
   self.mock(chat,'_connect',return_value=MagicMock())
   self.mock(chat,'_save_message',side_effect=self.save)
+  self.trial_catalog=self.mock(chat,'_trial_catalog_choices',return_value=[])
   self.scene=self.mock(chat,'_resolve_scene',return_value=(None,[],None))
   self.mock(chat.health_flow,'confirmation_interaction',return_value=None)
   self.context=self.mock(chat,'_build_context',return_value={'current_food':{'formula_id':285}})
@@ -94,9 +95,9 @@ class IngredientChatRoute(unittest.TestCase):
   self.mock(chat.dialogue_context,'load',side_effect=load)
   first=self.turn('帮我对比常吃的粮食和试用粮区别')
   self.assertEqual(first['result']['context_answer']['questions'],['先分析试吃粮'])
-  self.assertIn('没有选择宠物',first['content'])
-  self.mock(catalog,'list_standardized_product_options',return_value={'items':[
-   {'formula_id':385,'label':'密特思 鳕鱼猫粮'}, {'formula_id':386,'label':'密特思 鹿肉猫粮'}]})
+  self.assertEqual(first['content'],chat.food_subjects.DAILY_QUESTION)
+  self.trial_catalog.return_value=[{'formula_id':385,'label':'密特思 鳕鱼猫粮','source':'trial_catalog'},
+                                   {'formula_id':386,'label':'密特思 鹿肉猫粮','source':'trial_catalog'}]
   self.mock(chat,'_food_analysis_by_formula',side_effect=lambda fid:{'product':{'formula_id':fid},'product_portrait':{'result_stage':'official'}})
   def build(user,conv,state,context):
    self.assertEqual(context['food_analysis_scope'],'named_comparison')
@@ -107,6 +108,53 @@ class IngredientChatRoute(unittest.TestCase):
   self.assertEqual(reply['content'],'完成试吃粮对比')
   self.assertEqual(reply['result']['context_resolution']['formula_ids'],[385,386])
   self.assertNotIn(chat.food_subjects.SLOT,self.state['slots'])
+  self.assertIn(chat.food_subjects.TRIAL_CONTEXT_SLOT,self.state['slots'])
+  later=self.turn('鹿肉款和我日常粮比呢')
+  self.assertEqual(later['content'],chat.food_subjects.DAILY_QUESTION)
+
+ def test_no_pet_daily_food_disambiguation_and_later_trial_reference(self):
+  self.conv['pet_id']=None
+  self.context.return_value={'current_food':None,'diet_history':[],'diet_history_status':'no_records'}
+  self.trial_catalog.return_value=[{'formula_id':385,'label':'密特思 鳕鱼猫粮','source':'trial_catalog'},
+                                   {'formula_id':386,'label':'密特思 鹿肉猫粮','source':'trial_catalog'}]
+  self.mock(chat,'_subject_catalog_lookup',return_value=[
+   {'formula_id':5,'label':'蓝氏 猎鸟乳鸽','source':'catalog'},
+   {'formula_id':290,'label':'蓝氏 猎鸟乳鸽2.0','source':'catalog'}])
+  self.mock(chat,'_food_analysis_by_formula',side_effect=lambda fid:{'product':{'formula_id':fid}})
+  analyses=[]
+  def build(user,conv,state,context):
+   analyses.append([x['food_analysis']['product']['formula_id'] for x in context['named_food_analyses']])
+   return {'reply':'完成对比','response_type':'result_card','result':{'intent':'food_analysis'}}
+  self.mock(chat.health_flow,'build_analysis_reply',side_effect=build)
+  first=self.turn('帮我对比常吃的粮食和试用粮区别')
+  self.assertEqual(first['content'],chat.food_subjects.DAILY_QUESTION)
+  self.assertEqual(first['result']['context_answer']['questions'],['先分析试吃粮'])
+  second=self.turn('蓝氏')
+  self.assertEqual(len(second['interaction']['options']),2)
+  daily=second['interaction']['options'][1]['value']
+  third=chat.handle_message('owner','c',{'interaction':{'slot':chat.food_subjects.CHOICE_SLOT,'value':daily}})['message']
+  self.assertEqual([o['label'] for o in third['interaction']['options']],['密特思 鳕鱼猫粮','密特思 鹿肉猫粮'])
+  self.assertEqual(self.state['slots'][chat.food_subjects.TRIAL_DAILY_SLOT]['food']['formula_id'],290)
+  chosen=third['interaction']['options'][1]['value']
+  fourth=chat.handle_message('owner','c',{'interaction':{'slot':chat.food_subjects.CHOICE_SLOT,'value':chosen}})['message']
+  self.assertEqual(fourth['content'],'完成对比')
+  self.assertEqual(analyses[-1],[290,386])
+  fifth=self.turn('鳕鱼款和我日常粮比呢')
+  self.assertEqual(fifth['content'],'完成对比')
+  self.assertEqual(analyses[-1],[385,290])
+
+ def test_unknown_daily_food_can_skip_without_inventing_a_record(self):
+  self.conv['pet_id']=None
+  self.context.return_value={'current_food':None,'diet_history':[],'diet_history_status':'no_records'}
+  self.trial_catalog.return_value=[{'formula_id':385,'label':'密特思 鳕鱼猫粮','source':'trial_catalog'},
+                                   {'formula_id':386,'label':'密特思 鹿肉猫粮','source':'trial_catalog'}]
+  self.mock(chat,'_context_comparison',return_value={'reply':'先看试吃粮','response_type':'result_card',
+    'result':{'context_resolution':{'action':'compare','formula_ids':[385,386]}}})
+  self.assertEqual(self.turn('帮我对比常吃的粮食和试用粮区别')['content'],chat.food_subjects.DAILY_QUESTION)
+  reply=self.turn('不知道')
+  self.assertEqual(reply['content'],'先看试吃粮')
+  self.assertNotIn(chat.food_subjects.TRIAL_DAILY_SLOT,self.state['slots'])
+  self.assertIn(chat.food_subjects.TRIAL_CONTEXT_SLOT,self.state['slots'])
 
  def test_urgent_question_keeps_emergency_route(self):
   self.scene.return_value=({'task':'health_consult','needs':[]},[],None)

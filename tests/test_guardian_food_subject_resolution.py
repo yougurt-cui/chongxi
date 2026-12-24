@@ -81,8 +81,25 @@ def test_context_ref_uses_source_candidates_not_latest_upload():
 def test_missing_pet_is_not_reported_as_database_error():
     req=subject.start(subject.parse_comparison('对比常吃的粮食和试用粮区别'),USER,{'id':'c','pet_id':None},{'slots':{}})
     reply=subject.resolve(req,{'diet_history_status':'unavailable'},lambda _:[])
-    assert '没有选择宠物' in reply['reply']
+    assert reply['reply'] == subject.DAILY_QUESTION
     assert '暂时无法读取' not in reply['reply']
+
+
+def test_missing_current_food_prompts_even_when_historical_food_exists():
+    req=request('对比常吃的粮和试用粮')
+    context={**deepcopy(DIET),'current_food':None}
+    assert subject.resolve(req,context,lambda _:[])['reply'] == subject.DAILY_QUESTION
+
+
+def test_trial_comparison_uses_unambiguous_bound_current_food():
+    req=request('对比常吃的粮和试用粮')
+    context={**deepcopy(DIET),'diet_history':[],
+             'trial_food_choices':[{'formula_id':385,'label':'密特思 鳕鱼猫粮'},
+                                   {'formula_id':386,'label':'密特思 鹿肉猫粮'}]}
+    reply=subject.resolve(req,context,lambda _:[])
+    assert req['subjects'][0]['resolved']['formula_id']==385
+    assert reply['result']['subject_role']=='trial'
+    assert [x['label'] for x in reply['interaction']['options']]==['密特思 鳕鱼猫粮','密特思 鹿肉猫粮']
 
 
 def test_trial_guidance_offered_without_pet_and_for_existing_pet(monkeypatch):
