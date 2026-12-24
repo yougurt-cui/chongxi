@@ -62,6 +62,27 @@ class IngredientChatRoute(unittest.TestCase):
   self.assertEqual(reply['content'],'当前粮已进入分析')
   self.assertEqual(self.state['slots']['_profile_diet_signature'],['蓝氏','猎鸟乳鸽2.0',290])
 
+ def test_habitual_and_trial_followup_resolve_then_compare(self):
+  self.context.return_value={'current_food':{'formula_id':385,'brand':'密特思','product_name':'鳕鱼'},
+    'diet_history':[{'formula_id':290,'brand':'蓝氏','product':'乳鸽','is_current':False}], 'diet_history_status':'available'}
+  self.mock(chat,'_subject_catalog_lookup',return_value=[{'formula_id':386,'label':'密特思 鹿肉','source':'catalog'}])
+  self.mock(chat,'_food_analysis_by_formula',side_effect=lambda fid:{'product':{'formula_id':fid}})
+  def build(user_id,conversation,state,context):
+   self.assertEqual([x['role'] for x in context['named_food_analyses']],['habitual','trial'])
+   self.assertEqual([x['food_analysis']['product']['formula_id'] for x in context['named_food_analyses']],[385,386])
+   return {'reply':'完成对比','response_type':'result_card','result':{'intent':'food_analysis'}}
+  self.mock(chat.health_flow,'build_analysis_reply',side_effect=build)
+  first=self.turn('帮我对比常吃的粮食和试用粮区别')
+  self.assertEqual(first['result']['status'],'subject_confirmation_needed')
+  self.assertEqual(first['interaction']['slot'],chat.food_subjects.CHOICE_SLOT)
+  selected=first['interaction']['options'][0]['value']
+  second=chat.handle_message('owner','c',{'interaction':{'slot':chat.food_subjects.CHOICE_SLOT,'value':selected}})['message']
+  self.assertEqual(second['result']['subject_role'],'trial')
+  third=self.turn('密特思鹿肉')
+  self.assertEqual(third['content'],'完成对比')
+  self.assertEqual([(x['role'],x['formula_id']) for x in third['result']['subject_resolution']],[('habitual',385),('trial',386)])
+  self.assertNotIn(chat.food_subjects.SLOT,self.state['slots'])
+
  def test_urgent_question_keeps_emergency_route(self):
   self.scene.return_value=({'task':'health_consult','needs':[]},[],None)
   route=self.mock(chat,'_scene_reply',return_value={'reply':'立即就医','response_type':'risk_alert','result':{}})

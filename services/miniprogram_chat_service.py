@@ -45,6 +45,7 @@ from services import guardian_health_conclusion as health_conclusion
 from services.miniprogram_pet_image_service import chat_photo_facts
 from services import guardian_subject_service as subjects
 from services import guardian_ingredient_guide as ingredient_guide
+from services import guardian_food_subject_resolution as food_subjects
 from services.miniprogram_cat_profile_service import TABLE_NAME as PROFILE_TABLE
 
 
@@ -273,7 +274,7 @@ def _sync_profile_food_subject(state: dict[str, Any], conversation: dict[str, An
         snapshot = slots.get(health_flow.STATE_KEY)
         if isinstance(snapshot, dict) and snapshot.get('stage') == 'pending':
             snapshot['stage'] = 'superseded'
-        for key in (ingredient_guide.SLOT, ingredient_assembly.SLOT, health_flow.STATE_KEY,
+        for key in (ingredient_guide.SLOT, ingredient_assembly.SLOT, food_subjects.SLOT, health_flow.STATE_KEY,
                     health_flow.RECOMMENDATION_KEY, 'food_name',
                     'catalog_key', '_food_analysis_choices', 'profile_current_food',
                     'current_food', 'food_tolerance', '_tolerated_food'):
@@ -1756,6 +1757,42 @@ def _saved_product_analysis(user_id, conversation, state, decision, client_conte
     return reply
 
 
+def _subject_catalog_lookup(name):
+    from services.guardian_food_flow_service import resolve_target
+    from services.taobao_sku_import_service import list_standardized_product_options
+    options = list_standardized_product_options(q=name, compare_available=True, limit=50).get('items') or []
+    if not options:
+        options = list_standardized_product_options(compare_available=True, limit=500).get('items') or []
+    matches = resolve_target(name, options)
+    return [{'formula_id':int(row['formula_id']), 'label':row.get('label') or row['product_name'],
+             'source':'catalog'} for row in matches if row.get('formula_id')]
+
+
+def _subject_comparison_turn(user_id, conversation, state, request, client_context):
+    context = _build_context(user_id, conversation, state, [], client_context)
+    outcome = food_subjects.resolve(request, context, _subject_catalog_lookup)
+    state['turn_count'] += 1
+    if isinstance(outcome, dict):
+        state['current_step'] = food_subjects.CHOICE_SLOT if request.get('awaiting') == 'choice' else None
+        outcome['result'].update(turn_no=state['turn_count'], sequence_no=1)
+        return outcome
+    if outcome[0]['formula_id'] == outcome[1]['formula_id']:
+        request['subjects'][1].pop('resolved', None)
+        response = food_subjects.needs_text_reply(request, 1, '两边目前指向同一款粮，请提供另一款粮的完整名称。')
+        response['result'].update(turn_no=state['turn_count'], sequence_no=1)
+        return response
+    context['food_analysis_scope'] = 'named_comparison'
+    context['named_food_analyses'] = [
+        {'label':item['label'], 'role':item['role'],
+         'food_analysis':_food_analysis_by_formula(item['formula_id'])} for item in outcome]
+    state['slots'].pop(food_subjects.SLOT, None)
+    state.update(primary_intent='food_analysis', current_step=None, missing_slots=[])
+    reply = health_flow.build_analysis_reply(user_id, conversation, state, context)
+    reply['result'].update(turn_no=state['turn_count'], sequence_no=1,
+        subject_resolution=[{k:item.get(k) for k in ('mention','role','formula_id','label','source','confirmed_by')} for item in outcome])
+    return reply
+
+
 def _context_named_product(name, role):
     temporary, context = {'slots': {}}, {}
     result = health_flow.prepare_named_analysis('分析一下' + name, temporary, context, _food_analysis_by_formula)
@@ -1905,6 +1942,23 @@ def handle_message(user_id: Any, conversation_id: Any, payload: dict[str, Any]) 
     if external_subject:
         state['slots']['_external_subject'] = external_subject
     context_memory = dialogue_context.from_state(user_id, conversation, state)
+    pending_subjects = state['slots'].get(food_subjects.SLOT)
+    food_subject_choice = bool(interaction and interaction.get('slot') == food_subjects.CHOICE_SLOT)
+    subject_text = bool(pending_subjects and pending_subjects.get('awaiting') in {'text', 'choice'} and message
+                        and not interaction and not attachments and len(message) <= 100
+                        and not re.search(r'[？?]|对比|比较|分析|推荐|呕吐|吐了|腹泻|便血|肠胃|怎么办|为什么|不清楚|不知道|不用了', message))
+    subject_request = (food_subjects.parse_comparison(message, model=dialogue_context._model,
+                       context=[{'role':e.get('role'),'text':e.get('text','')[:300]}
+                                for e in context_memory.get('events', [])[-4:]])
+                       if message and not interaction and not attachments and not external_subject and not ambiguous
+                       and not subjects.urgent_message(message) else None)
+    if subject_request:
+        subject_text = False
+    elif pending_subjects and message and not subject_text and not food_subject_choice and re.search(r'对比|比较|分析|推荐|换个话题|不用了', message):
+        state['slots'].pop(food_subjects.SLOT, None)
+        if state.get('current_step') == food_subjects.CHOICE_SLOT:
+            state['current_step'] = None
+        pending_subjects = None
     context_decision = None
     relation_decision = None
     if not external_subject and not ambiguous and not subjects.urgent_message(message):
@@ -1913,7 +1967,7 @@ def handle_message(user_id: Any, conversation_id: Any, payload: dict[str, Any]) 
         except pymysql.MySQLError:
             if source_id:
                 raise ValueError('暂时无法读取追问来源，请稍后重试。')
-        if (message and not interaction and not attachments and not profile_food_changed and not subjects.urgent_message(message)
+        if (message and not interaction and not attachments and not profile_food_changed and not subject_request and not subject_text and not subjects.urgent_message(message)
                 and not client_context.get('entry_point')
                 and not ingredient_assembly.is_request(message, state, conversation.get('pet_id'))
                 and not state['slots'].get(ingredient_guide.SLOT)
@@ -1933,7 +1987,7 @@ def handle_message(user_id: Any, conversation_id: Any, payload: dict[str, Any]) 
                 context_decision = None
     scene, photos, photo_subject = _resolve_scene(user_id, conversation, state, message, photos, prior_photo,
         external_subject, client_context, allow_text=not (context_memory.get('recommendation_source') or context_decision or (relation_decision or {}).get('business_intent') or attachments or interaction or ambiguous or subject_choice
-            or ingredient_assembly.is_request(message, state, conversation.get('pet_id'))))
+            or subject_request or subject_text or food_subject_choice or ingredient_assembly.is_request(message, state, conversation.get('pet_id'))))
     if scene and photos:
         ambiguous = False
         if has_photo or photo_subject != previous_subject:
@@ -1951,7 +2005,7 @@ def handle_message(user_id: Any, conversation_id: Any, payload: dict[str, Any]) 
     # A typed follow-up may refer to the previous card ("那怎么看？"). Explicit
     # workflow changes, other animals and urgent symptoms keep their usual routes.
     typed_guide = (not interaction and not attachments and not diet_entry and not client_context.get('entry_point')
-                   and guide and message and not supplied_name and not requested_flow(message) and not SOFT_STOOL_PAUSE_RE.search(message)
+                   and guide and message and not subject_request and not subject_text and not supplied_name and not requested_flow(message) and not SOFT_STOOL_PAUSE_RE.search(message)
                    and not (ingredient_assembly.CURRENT.search(message)
                             and ingredient_assembly.is_request(message, state, conversation.get('pet_id')))
                    and not daily_status.requested(message, state) and not _should_route_soft_stool(message, state)
@@ -1986,7 +2040,21 @@ def handle_message(user_id: Any, conversation_id: Any, payload: dict[str, Any]) 
     recommendation_reply = (recommendation_followup(message, context_memory, state)
         if source_id and not (direct_scene or ambiguous or external_subject or interaction or attachments
                               or subjects.urgent_message(message)) else None)
-    if photo_choice:
+    if food_subject_choice and not (ambiguous or external_subject):
+        food_subjects.validate_choice(pending_subjects, user_id, conversation, interaction.get('value'))
+        reply = _subject_comparison_turn(user_id, conversation, state, pending_subjects, client_context)
+    elif (subject_request or subject_text) and not (ambiguous or external_subject or attachments or subjects.urgent_message(message)):
+        if subject_request:
+            pending_subjects = food_subjects.start(subject_request, user_id, conversation, state)
+            focus_ids = [source_id] if source_id else (context_memory.get('focus') or {}).get('source_ids') or []
+            refs = [p for p in context_memory.get('products', []) if p.get('message_id') in focus_ids]
+            pending_subjects['context_candidates'] = [
+                {'formula_id':p['formula_id'], 'label':p.get('label') or f"配方 F{p['formula_id']}",
+                 'source':'conversation_message', 'source_message_id':p['message_id']} for p in refs]
+        else:
+            food_subjects.provide_name(pending_subjects, message)
+        reply = _subject_comparison_turn(user_id, conversation, state, pending_subjects, client_context)
+    elif photo_choice:
         reply = photo_questions.answer(photo_choice, state)
     elif recommendation_reply is not None:
         _pause_soft_stool(state)

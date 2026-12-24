@@ -219,7 +219,7 @@ def build_analysis_reply(user_id, conversation, state, context):
             role = 'current' if scope == 'saved_diet' and record.get('is_current') else 'history'
             append(item.get('food_analysis'), ' '.join(filter(None, (record.get('brand'), record.get('product') or record.get('product_name')))), role, record.get('formula_id'))
     for item in context.get('named_food_analyses') or []:
-        append(item.get('food_analysis'), item['label'])
+        append(item.get('food_analysis'), item['label'], item.get('role') or 'named')
     if not subjects:
         state['current_step'] = None
         return {'response_type': 'food_select', 'reply': '还没有可以定位的分析对象，请提供具体粮款、选择历史口粮或上传配料表。',

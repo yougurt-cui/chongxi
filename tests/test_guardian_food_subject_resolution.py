@@ -1,0 +1,78 @@
+from copy import deepcopy
+import pytest
+from services import guardian_food_subject_resolution as subject
+
+USER='owner'; CONV={'id':'c','pet_id':'p'}
+DIET={'current_food':{'brand':'密特思','product_name':'鳕鱼','formula_id':385},
+      'diet_history':[{'brand':'密特思','product':'鳕鱼','formula_id':385,'is_current':True},
+                      {'brand':'蓝氏','product':'乳鸽','formula_id':290,'is_current':False}],
+      'diet_history_status':'available',
+      'food_list':[{'brand':'密特思','product_name':'鹿肉','catalog_key':'formula:386','recognition_status':'success'}]}
+
+def request(text):
+    state={'slots':{}}
+    return subject.start(subject.parse_comparison(text),USER,CONV,state)
+
+@pytest.mark.parametrize('sentence,expected',[
+ ('帮我对比常吃的粮食和试用粮区别',['habitual','trial']),
+ ('对比平时吃的猫粮和试吃装',['habitual','trial']),
+ ('把现在吃的粮和刚上传的粮对比一下',['current','uploaded']),
+ ('比较之前吃过的粮与试用粮',['history','trial']),
+ ('对比这款和试用粮',['context','trial']),
+])
+def test_parse_roles(sentence,expected):
+    assert [x['role'] for x in subject.parse_comparison(sentence)]==expected
+
+
+def test_diet_candidates_do_not_guess_which_is_habitual_or_assume_upload_is_trial():
+    req=request('帮我对比常吃的粮食和试用粮区别')
+    reply=subject.resolve(req,deepcopy(DIET),lambda _:pytest.fail('should not search catalog'))
+    assert reply['result']['subject_role']=='habitual'
+    assert {x['label'] for x in reply['interaction']['options']}=={'密特思 鳕鱼','蓝氏 乳鸽'}
+    subject.validate_choice(req,USER,CONV,reply['interaction']['options'][0]['value'])
+    reply2=subject.resolve(req,deepcopy(DIET),lambda _:pytest.fail('trial is not a catalog name'))
+    assert reply2['result']['subject_role']=='trial'
+    assert '试用粮具体' in reply2['reply']
+    assert req['subjects'][0]['resolved']['formula_id']==385
+    assert 'resolved' not in req['subjects'][1]
+
+
+def test_confirm_name_resolves_trial_without_writing_a_trial_or_feeding_record():
+    req=request('对比常吃的粮食和试用粮区别')
+    first=subject.resolve(req,deepcopy(DIET),lambda _:[])
+    subject.validate_choice(req,USER,CONV,first['interaction']['options'][1]['value'])
+    subject.resolve(req,deepcopy(DIET),lambda _:[])
+    subject.provide_name(req,'密特思鹿肉')
+    rows=subject.resolve(req,deepcopy(DIET),lambda n:[{'formula_id':386,'label':'密特思 鹿肉','source':'catalog'}])
+    assert [(r['formula_id'],r['role']) for r in rows]==[(290,'habitual'),(386,'trial')]
+
+
+def test_stale_or_other_users_choice_is_rejected():
+    req=request('对比常吃的粮食和试用粮区别')
+    first=subject.resolve(req,deepcopy(DIET),lambda _:[])
+    token=first['interaction']['options'][0]['value']
+    with pytest.raises(ValueError): subject.validate_choice(req,'other',CONV,token)
+    with pytest.raises(ValueError): subject.validate_choice(req,USER,CONV,'000000000000:0')
+    subject.validate_choice(req,USER,CONV,token)
+    with pytest.raises(ValueError): subject.validate_choice(req,USER,CONV,token)
+
+
+def test_upload_is_selected_from_uploads_only_when_explicitly_referenced():
+    req=request('把现在吃的粮和刚上传的粮对比一下')
+    reply=subject.resolve(req,deepcopy(DIET),lambda _:[])
+    assert req['subjects'][0]['resolved']['formula_id']==385
+    assert [x['label'] for x in reply['interaction']['options']]==['密特思 鹿肉']
+    assert req['subjects'][1]['role']=='uploaded'
+
+
+def test_semantic_model_cannot_invent_spans_or_product_ids():
+    def model(*args,**kwargs):return {'subjects':[{'text':'用户没说的粮','role':'habitual'},{'text':'试用粮','role':'trial'}]}
+    assert subject.parse_comparison('试用粮跟原来的能否比较',model=model) is None
+
+
+def test_context_ref_uses_source_candidates_not_latest_upload():
+    req=request('对比这款和试用粮')
+    req['context_candidates']=[{'formula_id':290,'label':'蓝氏 乳鸽','source':'conversation_message'}]
+    reply=subject.resolve(req,deepcopy(DIET),lambda _:[])
+    assert req['subjects'][0]['resolved']['formula_id']==290
+    assert reply['result']['subject_role']=='trial'
