@@ -865,6 +865,7 @@
       <button id="multiModelTab" class="tab" type="button" data-tab="multi-model">多模型知识采集</button>
       <button id="merchantTab" class="tab" type="button" data-tab="merchant">商家认证</button>
       <button id="merchantLeadTab" class="tab" type="button" data-tab="merchant-lead">招商合作线索</button>
+      <button id="guardianEvalTab" class="tab" type="button" data-tab="guardian-eval">管家质检监控</button>
       <button id="enterpriseAdminTab" class="tab" type="button" data-tab="enterprise-admin">企业后台</button>
     </section>
 
@@ -1515,6 +1516,72 @@
             <button id="merchantLeadDialogSave" type="submit" class="button">保存</button>
           </div>
         </form>
+      </dialog>
+    </section>
+
+    <section id="guardianEvalSection" class="section" hidden>
+      <section class="toolbar">
+        <div>
+          <div class="title">管家回答质检监控（旁路打分）</div>
+          <div class="muted">按「知识盲区 / 流程盲区 / 内容组装」三维度自动评分归因，低分会话自动置顶，支持单会话回放与重评。</div>
+        </div>
+        <div class="row-actions" style="flex-wrap:wrap;">
+          <button id="guardianEvalRunRules" class="button secondary" type="button">仅规则快扫（24h）</button>
+          <button id="guardianEvalRunLlm" class="button" type="button">规则+模型扫描（24h）</button>
+          <button id="guardianEvalRefresh" class="button secondary" type="button">刷新</button>
+        </div>
+      </section>
+      <div id="guardianEvalSummary" class="row-actions" style="margin-bottom:14px;flex-wrap:wrap;"></div>
+      <section class="filters" aria-label="管家质检筛选">
+        <label><span class="field-label">搜索 / 指定会话 ID</span><input id="guardianEvalQuery" placeholder="输入会话 ID / 标题 / 问题标签 / 诊断关键词" maxlength="128" /></label>
+        <label><span class="field-label">主问题分类</span><select id="guardianEvalIssue"><option value="">全部问题</option><option value="knowledge_gap">知识盲区</option><option value="flow_gap">流程盲区</option><option value="assembly_issue">内容组装问题</option><option value="none">正常（≥4分）</option></select></label>
+        <label><span class="field-label">分数阈值</span><select id="guardianEvalMaxScore"><option value="">全部分数</option><option value="3">低分（≤ 3 分）</option><option value="2">严重（≤ 2 分）</option></select></label>
+        <label><span class="field-label">时间范围</span><select id="guardianEvalHours"><option value="24" selected>近 24 小时</option><option value="72">近 3 天</option><option value="168">近 7 天</option><option value="">全部</option></select></label>
+        <div class="row-actions">
+          <button id="guardianEvalSearch" class="button" type="button">查询</button>
+          <button id="guardianEvalInspectOne" class="button secondary" type="button" title="在搜索框粘贴 32 位会话 ID 后点此直接评估并回放">盯单个会话</button>
+        </div>
+      </section>
+      <section class="card">
+        <div class="table-wrap">
+          <table style="min-width:1200px;">
+            <thead>
+              <tr>
+                <th>最近活跃</th>
+                <th>会话</th>
+                <th>意图</th>
+                <th>轮次（低分）</th>
+                <th>总分（低/均）</th>
+                <th>知识 / 流程 / 组装</th>
+                <th>主问题</th>
+                <th>问题标签与诊断</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="guardianEvalRows"></tbody>
+          </table>
+        </div>
+        <div id="guardianEvalEmpty" class="empty">正在加载管家质检监控…</div>
+      </section>
+      <div class="toolbar" style="margin-top:12px;">
+        <span id="guardianEvalPageInfo" class="muted"></span>
+        <div class="row-actions">
+          <button id="guardianEvalPrev" type="button" class="small-button secondary">上一页</button>
+          <button id="guardianEvalNext" type="button" class="small-button secondary">下一页</button>
+        </div>
+      </div>
+      <dialog id="guardianEvalDialog" style="border:1px solid #d0d7e2;border-radius:12px;padding:22px;max-width:920px;width:calc(100% - 32px);max-height:86vh;overflow:auto;">
+        <div class="toolbar" style="margin-bottom:10px;">
+          <div>
+            <div class="title" id="guardianEvalDialogTitle">会话回放</div>
+            <div id="guardianEvalDialogMeta" class="muted"></div>
+          </div>
+          <div class="row-actions">
+            <button id="guardianEvalDialogRerun" type="button" class="small-button">重新打分（规则+模型）</button>
+            <button id="guardianEvalDialogClose" type="button" class="small-button secondary">关闭</button>
+          </div>
+        </div>
+        <div id="guardianEvalDialogBody"></div>
       </dialog>
     </section>
 
@@ -4166,6 +4233,7 @@
       ideaTab.classList.toggle("active", tab === "idea");
       document.getElementById("merchantTab").classList.toggle("active", tab === "merchant");
       document.getElementById("merchantLeadTab").classList.toggle("active", tab === "merchant-lead");
+      document.getElementById("guardianEvalTab").classList.toggle("active", tab === "guardian-eval");
       enterpriseAdminTab.classList.toggle("active", tab === "enterprise-admin");
       nodeSection.hidden = tab !== "node";
       identitySection.hidden = tab !== "identity";
@@ -4177,6 +4245,7 @@
       ideaSection.hidden = tab !== "idea";
       document.getElementById("merchantSection").hidden = tab !== "merchant";
       document.getElementById("merchantLeadSection").hidden = tab !== "merchant-lead";
+      document.getElementById("guardianEvalSection").hidden = tab !== "guardian-eval";
       enterpriseAdminSection.hidden = tab !== "enterprise-admin";
       if (tab === "identity" && !identityRowsEl.children.length) {
         if (activeIdentityTab === "product") {
@@ -4212,6 +4281,7 @@
       }
       if (tab === "merchant") loadMerchantCertifications();
       if (tab === "merchant-lead") loadMerchantLeads();
+      if (tab === "guardian-eval") loadGuardianEvals();
       if (tab === "enterprise-admin") loadEnterpriseAdmin();
     }
 
@@ -4677,6 +4747,222 @@
         showToast(error.message || "保存失败", "error");
       } finally {
         saveBtn.disabled = false;
+      }
+    });
+
+    // ── 管家回答旁路质检监控 ──
+    let guardianEvalPage = 1, guardianEvalItems = [], guardianEvalLoadId = 0, guardianEvalActiveConvId = null;
+    const guardianEvalIssueClass = {
+      none: "chip-auto",
+      knowledge_gap: "chip-warn",
+      flow_gap: "chip-manual",
+      assembly_issue: "chip-info",
+    };
+    function scoreChipClass(score) {
+      if (score <= 2) return "chip-warn";
+      if (score <= 3) return "chip-manual";
+      return "chip-auto";
+    }
+    function renderGuardianEvalSummary(summary) {
+      const box = document.getElementById("guardianEvalSummary");
+      if (!summary) { box.innerHTML = ""; return; }
+      box.innerHTML = [
+        `<span class="chip chip-muted">已评会话：${escapeHtml(summary.conversation_count ?? 0)}</span>`,
+        `<span class="chip chip-muted">已评轮次：${escapeHtml(summary.turn_count ?? 0)}</span>`,
+        `<span class="chip ${scoreChipClass(summary.avg_overall_score || 5)}">均分：${escapeHtml(summary.avg_overall_score ?? "-")}</span>`,
+        `<span class="chip chip-warn">低分会话(≤3)：${escapeHtml(summary.low_score_conversations ?? 0)}</span>`,
+        `<span class="chip chip-warn">知识盲区轮次：${escapeHtml(summary.knowledge_gap_turns ?? 0)}</span>`,
+        `<span class="chip chip-manual">流程盲区轮次：${escapeHtml(summary.flow_gap_turns ?? 0)}</span>`,
+        `<span class="chip chip-info">组装问题轮次：${escapeHtml(summary.assembly_issue_turns ?? 0)}</span>`,
+      ].join("");
+    }
+    async function loadGuardianEvals() {
+      const loadId = ++guardianEvalLoadId;
+      const rows = document.getElementById("guardianEvalRows");
+      const empty = document.getElementById("guardianEvalEmpty");
+      const params = new URLSearchParams({
+        page: String(guardianEvalPage),
+        page_size: "20",
+        q: document.getElementById("guardianEvalQuery").value.trim(),
+        issue_type: document.getElementById("guardianEvalIssue").value,
+        max_score: document.getElementById("guardianEvalMaxScore").value,
+        hours: document.getElementById("guardianEvalHours").value,
+      });
+      empty.textContent = "正在加载管家质检数据…";
+      empty.style.display = "block";
+      try {
+        const data = await api(`/api/admin/guardian-evals/conversations?${params}`);
+        if (loadId !== guardianEvalLoadId) return;
+        renderGuardianEvalSummary(data.summary);
+        guardianEvalItems = data.items || [];
+        rows.innerHTML = guardianEvalItems.map(item => {
+          const iss = item.primary_issue_type || "none";
+          const tagsHtml = (item.issue_tags || []).map(t => `<span class="chip chip-muted" style="margin:2px 4px 2px 0;">${escapeHtml(t)}</span>`).join("");
+          return `<tr>
+            <td style="white-space:nowrap;">${escapeHtml(item.last_message_at || "")}</td>
+            <td><div style="font-weight:700;">${escapeHtml(item.title || "未命名会话")}</div><div class="muted" style="font-size:12px;">${escapeHtml(item.conversation_id)}</div></td>
+            <td style="white-space:nowrap;">${escapeHtml(item.intent || "-")}</td>
+            <td style="white-space:nowrap;">${escapeHtml(item.evaluated_turns)} 轮${item.low_score_turns ? ` <span class="chip chip-warn">${escapeHtml(item.low_score_turns)} 低分</span>` : ""}</td>
+            <td style="white-space:nowrap;"><span class="chip ${scoreChipClass(item.min_overall_score)}">${escapeHtml(item.min_overall_score)}</span> / ${escapeHtml(item.avg_overall_score)}</td>
+            <td style="white-space:nowrap;">知 ${escapeHtml(item.min_knowledge_score)} · 流 ${escapeHtml(item.min_flow_score)} · 组 ${escapeHtml(item.min_assembly_score)}</td>
+            <td style="white-space:nowrap;"><span class="chip ${guardianEvalIssueClass[iss] || "chip-muted"}">${escapeHtml(item.primary_issue_label || iss)}</span></td>
+            <td style="max-width:300px;overflow-wrap:anywhere;white-space:normal;">${tagsHtml}<div class="muted" style="margin-top:4px;">${escapeHtml(item.worst_diagnosis || "-")}</div></td>
+            <td style="white-space:nowrap;"><div class="row-actions">
+              <button type="button" class="small-button" data-geval-view="${escapeHtml(item.conversation_id)}">回放</button>
+              <button type="button" class="small-button secondary" data-geval-rerun="${escapeHtml(item.conversation_id)}">重评</button>
+            </div></td>
+          </tr>`;
+        }).join("");
+        empty.style.display = guardianEvalItems.length ? "none" : "block";
+        empty.textContent = "暂无已评估会话，可点击右上角「扫描」按钮开始质检。";
+        const totalPages = Math.max(1, Math.ceil((data.total || 0) / (data.page_size || 20)));
+        document.getElementById("guardianEvalPageInfo").textContent = `共 ${data.total || 0} 个会话 · 第 ${data.page || 1} / ${totalPages} 页`;
+        document.getElementById("guardianEvalPrev").disabled = guardianEvalPage <= 1;
+        document.getElementById("guardianEvalNext").disabled = guardianEvalPage * (data.page_size || 20) >= (data.total || 0);
+      } catch (error) {
+        if (loadId !== guardianEvalLoadId) return;
+        rows.innerHTML = "";
+        empty.textContent = error.message || "加载失败，请重试";
+        document.getElementById("guardianEvalPageInfo").textContent = "加载失败";
+      }
+    }
+    async function openGuardianEvalDetail(convId) {
+      guardianEvalActiveConvId = convId;
+      const dialog = document.getElementById("guardianEvalDialog");
+      const body = document.getElementById("guardianEvalDialogBody");
+      document.getElementById("guardianEvalDialogTitle").textContent = `会话回放 · ${convId}`;
+      document.getElementById("guardianEvalDialogMeta").textContent = "正在加载完整对话与逐轮质检结果…";
+      body.innerHTML = "";
+      if (!dialog.open) dialog.showModal();
+      try {
+        const data = await api(`/api/admin/guardian-evals/conversations/${encodeURIComponent(convId)}`);
+        const conv = data.conversation || {};
+        const pet = data.pet;
+        const st = data.state;
+        const metaParts = [
+          `标题：${conv.title || "-"}`,
+          pet ? `宠物：${pet.name || "-"}（${pet.breed || pet.animal_type || "-"} / 现吃 ${pet.food_brand || ""} ${pet.food_product || ""}）` : null,
+          st ? `状态机：intent=${st.primary_intent || "-"} / step=${st.current_step || "-"} / turn=${st.turn_count}` : null,
+        ].filter(Boolean);
+        document.getElementById("guardianEvalDialogTitle").textContent = `会话回放：${conv.title || convId}`;
+        document.getElementById("guardianEvalDialogMeta").textContent = metaParts.join("  |  ");
+        body.innerHTML = (data.turns || []).map(turn => {
+          const isUser = turn.role === "user";
+          const ev = turn.evaluation;
+          const gapHtml = turn.knowledge_gap ? `<div style="margin-top:6px;"><span class="chip chip-warn">命中知识缺口：${escapeHtml(turn.knowledge_gap.reason)}（${escapeHtml(turn.knowledge_gap.outcome || "-")}）</span></div>` : "";
+          const evalHtml = ev ? `<div style="margin-top:10px;padding:10px 12px;border-radius:8px;background:#f8fafc;border:1px solid #e2e8f0;">
+            <div class="row-actions" style="flex-wrap:wrap;margin-bottom:6px;">
+              <span class="chip ${scoreChipClass(ev.overall_score)}">总分 ${escapeHtml(ev.overall_score)}</span>
+              <span class="chip chip-muted">知识 ${escapeHtml(ev.knowledge_score)}</span>
+              <span class="chip chip-muted">流程 ${escapeHtml(ev.flow_score)}</span>
+              <span class="chip chip-muted">组装 ${escapeHtml(ev.assembly_score)}</span>
+              <span class="chip ${guardianEvalIssueClass[ev.primary_issue_type] || "chip-muted"}">${escapeHtml(ev.primary_issue_label)}</span>
+              <span class="muted" style="font-size:12px;">${escapeHtml(ev.eval_mode)}${ev.eval_model ? ` · ${escapeHtml(ev.eval_model)}` : ""}</span>
+            </div>
+            <div><strong>问题定位：</strong>${escapeHtml(ev.diagnosis || "-")}</div>
+            <div style="margin-top:4px;"><strong>优化建议：</strong>${escapeHtml(ev.optimization_suggestion || "-")}</div>
+          </div>` : (!isUser ? `<div class="muted" style="margin-top:6px;font-size:12px;">尚未评估，可点右上角「重新打分」。</div>` : "");
+          return `<div style="padding:12px 14px;margin-bottom:10px;border-radius:10px;border:1px solid #e2e8f0;background:${isUser ? "#f8fafc" : "#ffffff"};">
+            <div class="muted" style="font-size:12px;margin-bottom:4px;">${isUser ? "👤 用户" : `🤖 管家（${escapeHtml(turn.response_type || "text")}）`} · ${escapeHtml(turn.created_at || "")}</div>
+            <div style="white-space:pre-wrap;overflow-wrap:anywhere;">${escapeHtml(turn.content || "（纯卡片回复，无纯文本正文）")}</div>
+            ${gapHtml}${evalHtml}
+          </div>`;
+        }).join("") || `<div class="empty">该会话暂无有效消息。</div>`;
+      } catch (error) {
+        document.getElementById("guardianEvalDialogMeta").textContent = error.message || "加载失败";
+      }
+    }
+    async function runGuardianEvalBatch(useLlm) {
+      const btn = document.getElementById(useLlm ? "guardianEvalRunLlm" : "guardianEvalRunRules");
+      btn.disabled = true;
+      try {
+        const res = await api("/api/admin/guardian-evals/run", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ hours: 24, limit: 100, use_llm: useLlm, force: false }),
+        });
+        showToast(`扫描完成：新评 ${res.evaluated_count} 条，发现低分 ${res.low_score_count} 条`);
+        guardianEvalPage = 1;
+        await loadGuardianEvals();
+      } catch (error) {
+        showToast(error.message || "扫描失败", "error");
+      } finally {
+        btn.disabled = false;
+      }
+    }
+    document.getElementById("guardianEvalTab").addEventListener("click", () => switchTab("guardian-eval"));
+    document.getElementById("guardianEvalRefresh").addEventListener("click", loadGuardianEvals);
+    document.getElementById("guardianEvalRunRules").addEventListener("click", () => runGuardianEvalBatch(false));
+    document.getElementById("guardianEvalRunLlm").addEventListener("click", () => runGuardianEvalBatch(true));
+    document.getElementById("guardianEvalSearch").addEventListener("click", () => { guardianEvalPage = 1; loadGuardianEvals(); });
+    document.getElementById("guardianEvalIssue").addEventListener("change", () => { guardianEvalPage = 1; loadGuardianEvals(); });
+    document.getElementById("guardianEvalMaxScore").addEventListener("change", () => { guardianEvalPage = 1; loadGuardianEvals(); });
+    document.getElementById("guardianEvalHours").addEventListener("change", () => { guardianEvalPage = 1; loadGuardianEvals(); });
+    document.getElementById("guardianEvalQuery").addEventListener("keydown", event => { if (event.key === "Enter") { guardianEvalPage = 1; loadGuardianEvals(); } });
+    document.getElementById("guardianEvalPrev").addEventListener("click", () => { if (guardianEvalPage > 1) { guardianEvalPage--; loadGuardianEvals(); } });
+    document.getElementById("guardianEvalNext").addEventListener("click", () => { guardianEvalPage++; loadGuardianEvals(); });
+    document.getElementById("guardianEvalInspectOne").addEventListener("click", async () => {
+      const cid = document.getElementById("guardianEvalQuery").value.trim();
+      if (!/^[a-f0-9]{32}$/.test(cid)) {
+        showToast("请先在搜索框输入 32 位会话 ID（conversation_id）", "error");
+        return;
+      }
+      try {
+        await api(`/api/admin/guardian-evals/conversations/${encodeURIComponent(cid)}/evaluate`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ use_llm: true, force: false }),
+        });
+        await loadGuardianEvals();
+        await openGuardianEvalDetail(cid);
+      } catch (error) {
+        showToast(error.message || "单会话打分失败", "error");
+      }
+    });
+    document.getElementById("guardianEvalRows").addEventListener("click", async event => {
+      const btn = event.target.closest("button");
+      if (!btn) return;
+      if (btn.dataset.gevalView) {
+        await openGuardianEvalDetail(btn.dataset.gevalView);
+        return;
+      }
+      if (btn.dataset.gevalRerun) {
+        btn.disabled = true;
+        try {
+          await api(`/api/admin/guardian-evals/conversations/${encodeURIComponent(btn.dataset.gevalRerun)}/evaluate`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ use_llm: true, force: true }),
+          });
+          showToast("重评完成");
+          await loadGuardianEvals();
+        } catch (error) {
+          showToast(error.message || "重评失败", "error");
+        } finally {
+          btn.disabled = false;
+        }
+      }
+    });
+    document.getElementById("guardianEvalDialogClose").addEventListener("click", () => {
+      document.getElementById("guardianEvalDialog").close();
+    });
+    document.getElementById("guardianEvalDialogRerun").addEventListener("click", async () => {
+      if (!guardianEvalActiveConvId) return;
+      const btn = document.getElementById("guardianEvalDialogRerun");
+      btn.disabled = true;
+      try {
+        await api(`/api/admin/guardian-evals/conversations/${encodeURIComponent(guardianEvalActiveConvId)}/evaluate`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ use_llm: true, force: true }),
+        });
+        showToast("已完成重新打分");
+        await loadGuardianEvals();
+        await openGuardianEvalDetail(guardianEvalActiveConvId);
+      } catch (error) {
+        showToast(error.message || "重评失败", "error");
+      } finally {
+        btn.disabled = false;
       }
     });
 
@@ -5190,6 +5476,7 @@
     }
     else if (window.location.hash === "#merchant") switchTab("merchant");
     else if (window.location.hash === "#merchant-lead") switchTab("merchant-lead");
+    else if (window.location.hash === "#guardian-eval") switchTab("guardian-eval");
     else loadItems();
   </script>
 </body>

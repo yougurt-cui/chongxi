@@ -7,6 +7,7 @@
 
 | 需求号 | 模块 | 文档 | 涉及接口 | 状态 |
 | --- | --- | --- | --- | --- |
+| 管家质检监控 | 宠物管家回答旁路打分与后台质检监控 | [guardian-answer-eval.md](./guardian-answer-eval.md) | `GET /api/admin/guardian-evals/conversations`<br>`GET /api/admin/guardian-evals/conversations/<id>`<br>`POST /api/admin/guardian-evals/conversations/<id>/evaluate`<br>`POST /api/admin/guardian-evals/run`<br>后台页：`/pipeline-review.html#guardian-eval` | 已上线 |
 | 需求 73 | 商家招商合作信息提交与运营后台查看 | [req73-merchant-cooperation-leads.md](./req73-merchant-cooperation-leads.md) | `POST /api/merchant-leads`<br>`GET /api/admin/merchant-leads`<br>`PATCH /api/admin/merchant-leads/<lead_id>`<br>后台页：`/pipeline-review.html#merchant-lead` | 已上线 |
 | 需求 72 | 宠物拜年九宫格表情包 & 宠物绝育证书 | [req72-spring-emoji-and-neuter-certificate.md](./req72-spring-emoji-and-neuter-certificate.md) | `POST /api/miniprogram/image-generations`（新增 `style=pet-new-year`）<br>`GET /api/miniprogram/pet-certificates/types`<br>`POST /api/miniprogram/pet-certificates`<br>`GET /api/miniprogram/pet-certificates`<br>`GET /api/miniprogram/pet-certificates/<cert_id>` | 已上线 |
 | 需求 71 | 自定义头像口令触发与生图 | [req71-passcode-avatar-generation.md](./req71-passcode-avatar-generation.md) | `POST /api/miniprogram/image-generations/passcodes/validate`<br>`POST /api/miniprogram/image-generations`（新增 `passcode`）<br>`GET /api/miniprogram/image-generations/prompts`（新增 `passcode_mode_enabled`） | 已上线 |
