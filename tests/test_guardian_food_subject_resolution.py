@@ -85,6 +85,18 @@ def test_missing_pet_is_not_reported_as_database_error():
     assert '暂时无法读取' not in reply['reply']
 
 
+def test_trial_guidance_offered_without_pet_and_for_existing_pet(monkeypatch):
+    from services import miniprogram_chat_service as chat
+    for pet in (None, 'p'):
+        conv={'id':'c','pet_id':pet}
+        state=chat._default_state('c')
+        req=subject.start(subject.parse_comparison('对比常吃的粮和试用粮'),USER,conv,state)
+        monkeypatch.setattr(chat, '_build_context', lambda *a, **kw: deepcopy(DIET))
+        reply=chat._subject_comparison_turn(USER,conv,state,req,{})
+        assert reply['result']['context_answer']['questions']==['先分析试吃粮']
+        assert reply['result']['trial_comparison_entry'] is True
+
+
 def test_deleted_pet_returns_clarification_not_exception(monkeypatch):
     from services import miniprogram_chat_service as chat
     state=chat._default_state('c')

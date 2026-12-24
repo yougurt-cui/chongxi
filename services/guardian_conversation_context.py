@@ -175,6 +175,7 @@ def remember(memory, message):
 def load(connect, user_id, conversation, state, source_id=None, question=''):
     """Read server-owned history; never accept client-supplied memory or product ids."""
     memory = from_state(user_id, conversation, state)
+    memory.pop('trial_comparison_source', None)
     with connect() as conn, conn.cursor() as cur:
         cur.execute('''SELECT id,role,content,result_json,created_at FROM miniprogram_chat_message
             WHERE user_id=%s AND conversation_id=%s AND status='active'
@@ -207,6 +208,9 @@ def load(connect, user_id, conversation, state, source_id=None, question=''):
                     allowed += list(card.get('questions') or [])
             if question not in allowed or result.get('context_scope') == 'external':
                 raise ValueError('追问与原消息不匹配，请从当前会话重新选择。')
+            if (question == '先分析试吃粮' and result.get('trial_comparison_entry') is True
+                    and question in (result.get('context_answer') or {}).get('questions', [])):
+                memory['trial_comparison_source'] = source_id
             remember(memory, source)
     memory['source_id'] = source_id
     return memory

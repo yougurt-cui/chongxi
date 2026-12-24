@@ -8,6 +8,7 @@ SLOT = '_food_subject_resolution'
 CHOICE_SLOT = 'food_subject_choice'
 ROLES = {'habitual', 'current', 'history', 'trial', 'uploaded', 'context', 'named'}
 SPECIAL = {'habitual', 'trial', 'uploaded'}
+TRIAL_QUESTION = '先分析试吃粮'
 
 
 def _role(text):

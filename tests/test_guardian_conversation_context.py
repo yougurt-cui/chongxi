@@ -92,6 +92,20 @@ def test_load_checks_scope_owner_source_question_and_parameterized_sql():
     with pytest.raises(ValueError):ctx.load(lambda:conn,'owner',CONV,state,'x','如何核对换粮时间？')
 
 
+def test_trial_question_requires_a_valid_marked_source():
+    source=msg(2,'请选择口粮')
+    source['result'].update(context_answer={'version':1,'questions':['先分析试吃粮']}, trial_comparison_entry=True)
+    source['result_json']=json.dumps(source.pop('result'))
+    conn,cur=db([],source)
+    state={'slots':{}}
+    m=ctx.load(lambda:conn,'owner',CONV,state,source['id'],'先分析试吃粮')
+    assert m['trial_comparison_source']==source['id']
+    data=json.loads(source['result_json']); data.pop('trial_comparison_entry')
+    source['result_json']=json.dumps(data)
+    assert 'trial_comparison_source' not in ctx.load(lambda:conn,'owner',CONV,state,source['id'],'先分析试吃粮')
+    with pytest.raises(ValueError):ctx.load(lambda:conn,'owner',CONV,state,source['id'],'伪造追问')
+
+
 @pytest.mark.parametrize('reply',[
     {'action':'compare','product_ids':[11,999],'source_ids':[]},
     {'action':'continue','product_ids':[],'source_ids':['forged']},

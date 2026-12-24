@@ -83,6 +83,31 @@ class IngredientChatRoute(unittest.TestCase):
   self.assertEqual([(x['role'],x['formula_id']) for x in third['result']['subject_resolution']],[('habitual',385),('trial',386)])
   self.assertNotIn(chat.food_subjects.SLOT,self.state['slots'])
 
+ def test_trial_question_compares_two_fixed_products_without_pet(self):
+  from services import taobao_sku_import_service as catalog
+  self.conv['pet_id']=None
+  self.context.return_value={'current_food':None,'diet_history':[],'diet_history_status':'unavailable'}
+  def load(connect,user,conversation,state,source_id=None,question=''):
+   memory=chat.dialogue_context.from_state(user,conversation,state)
+   if source_id and question=='先分析试吃粮': memory['trial_comparison_source']=source_id
+   return memory
+  self.mock(chat.dialogue_context,'load',side_effect=load)
+  first=self.turn('帮我对比常吃的粮食和试用粮区别')
+  self.assertEqual(first['result']['context_answer']['questions'],['先分析试吃粮'])
+  self.assertIn('没有选择宠物',first['content'])
+  self.mock(catalog,'list_standardized_product_options',return_value={'items':[
+   {'formula_id':385,'label':'密特思 鳕鱼猫粮'}, {'formula_id':386,'label':'密特思 鹿肉猫粮'}]})
+  self.mock(chat,'_food_analysis_by_formula',side_effect=lambda fid:{'product':{'formula_id':fid},'product_portrait':{'result_stage':'official'}})
+  def build(user,conv,state,context):
+   self.assertEqual(context['food_analysis_scope'],'named_comparison')
+   self.assertEqual([x['food_analysis']['product']['formula_id'] for x in context['named_food_analyses']],[385,386])
+   return {'reply':'完成试吃粮对比','response_type':'result_card','result':{'intent':'food_analysis'}}
+  self.mock(chat.health_flow,'build_analysis_reply',side_effect=build)
+  reply=chat.handle_message('owner','c',{'message':'先分析试吃粮','source_message_id':'a'*32})['message']
+  self.assertEqual(reply['content'],'完成试吃粮对比')
+  self.assertEqual(reply['result']['context_resolution']['formula_ids'],[385,386])
+  self.assertNotIn(chat.food_subjects.SLOT,self.state['slots'])
+
  def test_urgent_question_keeps_emergency_route(self):
   self.scene.return_value=({'task':'health_consult','needs':[]},[],None)
   route=self.mock(chat,'_scene_reply',return_value={'reply':'立即就医','response_type':'risk_alert','result':{}})

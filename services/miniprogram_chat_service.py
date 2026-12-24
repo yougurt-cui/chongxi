@@ -1783,6 +1783,9 @@ def _subject_comparison_turn(user_id, conversation, state, request, client_conte
     if isinstance(outcome, dict):
         state['current_step'] = food_subjects.CHOICE_SLOT if request.get('awaiting') == 'choice' else None
         outcome['result'].update(turn_no=state['turn_count'], sequence_no=1)
+        if any(subject.get('role') == 'trial' for subject in request['subjects']):
+            outcome['result']['context_answer'] = {'version': 1, 'questions': [food_subjects.TRIAL_QUESTION]}
+            outcome['result']['trial_comparison_entry'] = True
         return outcome
     if outcome[0]['formula_id'] == outcome[1]['formula_id']:
         request['subjects'][1].pop('resolved', None)
@@ -1799,6 +1802,24 @@ def _subject_comparison_turn(user_id, conversation, state, request, client_conte
     reply['result'].update(turn_no=state['turn_count'], sequence_no=1,
         subject_resolution=[{k:item.get(k) for k in ('mention','role','formula_id','label','source','confirmed_by')} for item in outcome])
     return reply
+
+
+def _trial_product_comparison(user_id, conversation, state, source_id, client_context):
+    """Compare the two configured trial products without inferring a feeding record."""
+    from services.taobao_sku_import_service import list_standardized_product_options
+    ids = (385, 386)
+    try:
+        rows = list_standardized_product_options(brand='密特思', compare_available=True, limit=500).get('items') or []
+    except pymysql.MySQLError:
+        return dialogue_context._reply(state, '试吃粮目录暂时无法读取，请稍后重试。', 'catalog_unavailable', action='compare')
+    products = {int(row['formula_id']): row for row in rows if row.get('formula_id') in ids}
+    if len(products) != len(ids):
+        return dialogue_context._reply(state, '试吃粮的产品资料暂不完整，暂时无法进行对比，请稍后重试。', 'missing_product_evidence', action='compare')
+    state['slots'].pop(food_subjects.SLOT, None)
+    state['slots'].pop(ingredient_guide.SLOT, None)
+    memory = {'products': [{'formula_id': fid, 'label': products[fid]['label']} for fid in ids]}
+    return _context_comparison(user_id, conversation, state, memory,
+                               {'product_ids': list(ids), 'source_ids': [source_id]}, client_context)
 
 
 def _context_named_product(name, role):
@@ -1975,7 +1996,10 @@ def handle_message(user_id: Any, conversation_id: Any, payload: dict[str, Any]) 
         except pymysql.MySQLError:
             if source_id:
                 raise ValueError('暂时无法读取追问来源，请稍后重试。')
+        trial_comparison = bool(source_id and context_memory.get('trial_comparison_source') == source_id
+                                and message == food_subjects.TRIAL_QUESTION)
         if (message and not interaction and not attachments and not profile_food_changed and not subject_request and not subject_text and not subjects.urgent_message(message)
+                and not trial_comparison
                 and not client_context.get('entry_point')
                 and not ingredient_assembly.is_request(message, state, conversation.get('pet_id'))
                 and not state['slots'].get(ingredient_guide.SLOT)
@@ -1993,9 +2017,11 @@ def handle_message(user_id: Any, conversation_id: Any, payload: dict[str, Any]) 
                 context_decision = None
             elif context_decision and context_decision['action'] == 'workflow':
                 context_decision = None
+    else:
+        trial_comparison = False
     scene, photos, photo_subject = _resolve_scene(user_id, conversation, state, message, photos, prior_photo,
         external_subject, client_context, allow_text=not (context_memory.get('recommendation_source') or context_decision or (relation_decision or {}).get('business_intent') or attachments or interaction or ambiguous or subject_choice
-            or subject_request or subject_text or food_subject_choice or ingredient_assembly.is_request(message, state, conversation.get('pet_id'))))
+            or subject_request or subject_text or food_subject_choice or trial_comparison or ingredient_assembly.is_request(message, state, conversation.get('pet_id'))))
     if scene and photos:
         ambiguous = False
         if has_photo or photo_subject != previous_subject:
@@ -2048,7 +2074,10 @@ def handle_message(user_id: Any, conversation_id: Any, payload: dict[str, Any]) 
     recommendation_reply = (recommendation_followup(message, context_memory, state)
         if source_id and not (direct_scene or ambiguous or external_subject or interaction or attachments
                               or subjects.urgent_message(message)) else None)
-    if food_subject_choice and not (ambiguous or external_subject):
+    if trial_comparison and not (ambiguous or external_subject or interaction or attachments or subjects.urgent_message(message)):
+        _pause_soft_stool(state)
+        reply = _trial_product_comparison(user_id, conversation, state, source_id, client_context)
+    elif food_subject_choice and not (ambiguous or external_subject):
         food_subjects.validate_choice(pending_subjects, user_id, conversation, interaction.get('value'))
         reply = _subject_comparison_turn(user_id, conversation, state, pending_subjects, client_context)
     elif (subject_request or subject_text) and not (ambiguous or external_subject or attachments or subjects.urgent_message(message)):
@@ -2206,6 +2235,7 @@ def handle_message(user_id: Any, conversation_id: Any, payload: dict[str, Any]) 
         if (not context_decision or context_decision.get('action') == 'product_analysis') and saved_messages:
             context_memory['focus'] = {'question': message[:300], 'source_ids': [saved_messages[-1]['id']]}
         context_memory.pop('recommendation_source', None)
+        context_memory.pop('trial_comparison_source', None)
         state['slots'][dialogue_context.SLOT] = context_memory
     _save_state(state)
     return {"ok": True, "message": saved_messages[-1], "messages": saved_messages}
