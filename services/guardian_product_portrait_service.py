@@ -170,8 +170,10 @@ def compare_portraits(current, target):
             result['complements'].append({**evidence, 'text': f'目标粮的{label}更高，可补足原粮这一维度支持较少的特点，仍需结合当前场景'})
         if burden and (new > .65 or new - old > .10):
             result['shortcomings'].append({**evidence, 'text': f'目标粮的{label}' + ('比原粮更高' if new > old else '仍偏高')})
-        elif not burden and (new <= .25 or new > .75):
-            result['shortcomings'].append({**evidence, 'text': f'目标粮的{label}' + ('偏低' if new <= .25 else '评分较高，仅凭这一项不能判断实际适应情况')})
+        elif not burden and new <= .25:
+            # A high support score alone is not a shortcoming or evidence of
+            # an adverse feeding outcome. Only flag low support here.
+            result['shortcomings'].append({**evidence, 'text': f'目标粮的{label}偏低'})
     result['status'] = 'partial' if result['missing_dimensions'] else 'ready'
     return result
 

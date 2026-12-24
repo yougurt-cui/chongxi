@@ -113,6 +113,28 @@ class ScenarioRulesTest(unittest.TestCase):
 
 
 class PortraitTest(unittest.TestCase):
+    def test_high_protein_quality_is_not_a_shortcoming_in_either_order(self):
+        cod = build_portrait(features(385, protein_quality_score=.994, fat_score=.377))
+        venison = build_portrait(features(386, protein_quality_score=.975, fat_score=.516))
+        for left, right in ((cod, venison), (venison, cod)):
+            result = portraits.compare_portraits(left, right)
+            protein = [x for x in result['common'] if x['dimension'] == 'protein_quality']
+            self.assertEqual(len(protein), 1)
+            self.assertFalse(any(x['dimension'] == 'protein_quality' for x in result['shortcomings']))
+            self.assertNotIn('蛋白质量评分较高', portraits.portrait_comparison_text(result))
+        forward = portraits.compare_portraits(cod, venison)
+        self.assertTrue(any(x['dimension'] == 'fat' for x in forward['shortcomings']))
+
+    def test_low_support_remains_a_shortcoming_but_high_support_is_not(self):
+        baseline = build_portrait(features())
+        low = build_portrait(features(2, protein_quality_score=.25, fiber_score=1.25, prebiotic_score=1.25))
+        high = build_portrait(features(3, protein_quality_score=.9, fiber_score=4.5, prebiotic_score=4.5))
+        low_result = portraits.compare_portraits(baseline, low)
+        high_result = portraits.compare_portraits(baseline, high)
+        support = {'protein_quality', 'fiber', 'prebiotic'}
+        self.assertEqual({x['dimension'] for x in low_result['shortcomings']} & support, support)
+        self.assertFalse({x['dimension'] for x in high_result['shortcomings']} & support)
+
     def test_common_complement_and_shortcoming_are_grounded_in_both_portraits(self):
         a = build_portrait(features(fat_score=.85, prebiotic_score=.5))
         b = build_portrait(features(2, fat_score=.5, prebiotic_score=2, carb_score=4.5))
