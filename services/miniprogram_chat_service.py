@@ -244,7 +244,9 @@ def _get_conversation(user_id: str, conversation_id: str) -> dict[str, Any]:
     init_chat_tables()
     with _connect(autocommit=True) as conn:
         with conn.cursor() as cursor:
-            cursor.execute(f"""SELECT c.*,p.name AS profile_name,p.animal_type AS profile_species,p.age_months AS profile_age
+            cursor.execute(f"""SELECT c.*,p.id AS profile_id,p.name AS profile_name,p.animal_type AS profile_species,p.age_months AS profile_age,
+                            p.food_brand AS profile_food_brand,p.food_product AS profile_food_product,
+                            p.food_formula_id AS profile_food_formula_id
                             FROM {CONVERSATION_TABLE} c LEFT JOIN {PROFILE_TABLE} p
                             ON p.id=c.pet_id AND p.user_id=c.user_id AND p.status='active'
                             WHERE c.id=%s AND c.user_id=%s AND c.status='active' LIMIT 1""", (conversation_id, user_id))
@@ -252,6 +254,35 @@ def _get_conversation(user_id: str, conversation_id: str) -> dict[str, Any]:
     if not row:
         raise LookupError("会话不存在")
     return row
+
+
+def _sync_profile_food_subject(state: dict[str, Any], conversation: dict[str, Any]) -> bool:
+    """Start a fresh food-analysis topic if the pet's bound food changed.
+
+    Keep the conversation and unrelated memories; clear only stale food workflow
+    state. A three-null signature records an explicitly empty starting profile.
+    """
+    if not conversation.get('pet_id') or not conversation.get('profile_id') or 'profile_food_brand' not in conversation:
+        return False
+    slots = state.setdefault('slots', {})
+    signature = [conversation.get('profile_food_brand'), conversation.get('profile_food_product'),
+                 conversation.get('profile_food_formula_id')]
+    prior = slots.get('_profile_diet_signature')
+    changed = prior is not None and prior != signature
+    if changed:
+        snapshot = slots.get(health_flow.STATE_KEY)
+        if isinstance(snapshot, dict) and snapshot.get('stage') == 'pending':
+            snapshot['stage'] = 'superseded'
+        for key in (ingredient_guide.SLOT, ingredient_assembly.SLOT, health_flow.STATE_KEY,
+                    health_flow.RECOMMENDATION_KEY, 'food_name',
+                    'catalog_key', '_food_analysis_choices', 'profile_current_food',
+                    'current_food', 'food_tolerance', '_tolerated_food'):
+            slots.pop(key, None)
+        if state.get('primary_intent') in {'food_analysis', 'ingredient_analysis'}:
+            state.update(primary_intent=None, secondary_intent=None, current_step=None,
+                         missing_slots=[], followup_count=0)
+    slots['_profile_diet_signature'] = signature
+    return changed
 
 
 def _load_state(conversation_id: str) -> dict[str, Any]:
@@ -1803,6 +1834,7 @@ def handle_message(user_id: Any, conversation_id: Any, payload: dict[str, Any]) 
     if source_id is not None and (not isinstance(source_id, str) or not re.fullmatch(r'[a-f0-9]{32}', source_id)):
         raise ValueError('追问来源标识无效')
     slots = state['slots']
+    profile_food_changed = _sync_profile_food_subject(state, conversation)
     prior_photo = slots.pop(photo_scene.SLOT, None) or {}
     if any(not isinstance(a, dict) for a in attachments):
         raise ValueError("附件格式无效")
@@ -1881,7 +1913,7 @@ def handle_message(user_id: Any, conversation_id: Any, payload: dict[str, Any]) 
         except pymysql.MySQLError:
             if source_id:
                 raise ValueError('暂时无法读取追问来源，请稍后重试。')
-        if (message and not interaction and not attachments and not subjects.urgent_message(message)
+        if (message and not interaction and not attachments and not profile_food_changed and not subjects.urgent_message(message)
                 and not client_context.get('entry_point')
                 and not ingredient_assembly.is_request(message, state, conversation.get('pet_id'))
                 and not state['slots'].get(ingredient_guide.SLOT)
@@ -1923,6 +1955,8 @@ def handle_message(user_id: Any, conversation_id: Any, payload: dict[str, Any]) 
                    and not (ingredient_assembly.CURRENT.search(message)
                             and ingredient_assembly.is_request(message, state, conversation.get('pet_id')))
                    and not daily_status.requested(message, state) and not _should_route_soft_stool(message, state)
+                   and not (CURRENT_FOOD_ANALYSIS_RE.search(message)
+                            and re.search(r'分析|解读|评估', message))
                    and not (guide.get('failure_node') == 'catalog_missing' and health_flow.named_request(message)
                             and re.search(r'对比|比较|该不该买|值得买吗', message)))
     guide_active = ((guide_choice or typed_guide) and not ambiguous and not external_subject
