@@ -121,6 +121,8 @@ def resolve(request, context, lookup):
         if subject.get('provided_name'):
             role='named'
         if role in {'habitual','history','current'}:
+            if not request.get('pet_id'):
+                return needs_text_reply(request,index,'还没有选择宠物，请先选择宠物查看口粮记录，或直接提供这款粮的完整产品名称。')
             choices=diet_candidates(context,role)
             if role=='current' and len(choices)==1:
                 subject['resolved']={**choices[0],'confirmed_by':'profile'};continue

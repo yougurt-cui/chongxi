@@ -76,3 +76,10 @@ def test_context_ref_uses_source_candidates_not_latest_upload():
     reply=subject.resolve(req,deepcopy(DIET),lambda _:[])
     assert req['subjects'][0]['resolved']['formula_id']==290
     assert reply['result']['subject_role']=='trial'
+
+
+def test_missing_pet_is_not_reported_as_database_error():
+    req=subject.start(subject.parse_comparison('对比常吃的粮食和试用粮区别'),USER,{'id':'c','pet_id':None},{'slots':{}})
+    reply=subject.resolve(req,{'diet_history_status':'unavailable'},lambda _:[])
+    assert '没有选择宠物' in reply['reply']
+    assert '暂时无法读取' not in reply['reply']
