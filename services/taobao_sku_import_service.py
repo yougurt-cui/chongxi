@@ -979,10 +979,14 @@ def list_standardized_product_options(
             "b.standard_brand_name LIKE %s OR "
             "p.display_name LIKE %s OR "
             "p.display_subtitle LIKE %s OR "
-            "p.standard_product_name LIKE %s"
+            "p.standard_product_name LIKE %s OR "
+            "(LEFT(REPLACE(%s, ' ', ''), CHAR_LENGTH(REPLACE(b.standard_brand_name, ' ', ''))) = REPLACE(b.standard_brand_name, ' ', '') "
+            "AND CHAR_LENGTH(REPLACE(%s, ' ', '')) >= CHAR_LENGTH(REPLACE(b.standard_brand_name, ' ', '')) + 2 "
+            "AND (p.display_name LIKE CONCAT('%%', TRIM(LEADING '的' FROM SUBSTRING(REPLACE(%s, ' ', ''), CHAR_LENGTH(REPLACE(b.standard_brand_name, ' ', '')) + 1)), '%%') "
+            "OR p.standard_product_name LIKE CONCAT('%%', TRIM(LEADING '的' FROM SUBSTRING(REPLACE(%s, ' ', ''), CHAR_LENGTH(REPLACE(b.standard_brand_name, ' ', '')) + 1)), '%%')))"
             ")"
         )
-        params.extend([like, like, like, like])
+        params.extend([like, like, like, like, q.strip(), q.strip(), q.strip(), q.strip()])
     if brand:
         where.append("b.standard_brand_name = %s")
         params.append(brand)

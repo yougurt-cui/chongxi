@@ -48,3 +48,21 @@ def test_brand_category_questions_offer_only_that_brands_products():
         assert all(x['label'].startswith('蓝氏') for x in result['interaction']['options'])
     assert resolve_target('蓝氏猎鸟乳鸽2.0', rows) == [rows[3]]
     assert not resolve_target('未知牌猫粮', rows)
+
+
+def test_brand_and_partial_product_match_without_losing_version():
+    rows = [option(5, '猎鸟乳鸽全价猫粮', '蓝氏'), option(290, '猎鸟乳鸽2.0', '蓝氏'),
+            option(8, '猎鸟乳鸽2.0', '其他牌'), option(9, '猎鸟鸡肉', '蓝氏')]
+    assert resolve_target('蓝氏乳鸽', rows) == rows[:2]
+    assert resolve_target('蓝氏的乳鸽', rows) == rows[:2]
+    assert resolve_target('蓝氏乳鸽2.0', rows) == [rows[1]]
+    assert not resolve_target('蓝氏乳鸽3.0', rows)
+    assert not resolve_target('未知牌乳鸽', rows)
+
+
+def test_named_analysis_offers_all_matching_versions():
+    rows = [option(5, '猎鸟乳鸽全价猫粮', '蓝氏'), option(290, '猎鸟乳鸽2.0', '蓝氏')]
+    state = {'slots': {}}
+    with patch.object(flow, 'list_standardized_product_options', return_value={'items': rows}):
+        result = flow.prepare_named_analysis('帮我分析蓝氏乳鸽', state, {}, lambda fid: None)
+    assert [item['value'] for item in result['interaction']['options']] == ['formula:5', 'formula:290']

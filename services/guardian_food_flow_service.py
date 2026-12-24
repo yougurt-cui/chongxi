@@ -63,17 +63,28 @@ def resolve_target(name, options):
                              '粮', '的粮', '系列产品', '的系列产品'))}
     if requested_brands:
         return [row for row in options if brand_of(row) in requested_brands]
+    # A user may combine a brand with a distinctive part of the product name,
+    # omitting a series name: 蓝氏乳鸽 -> 蓝氏 / 猎鸟乳鸽.  Keep the
+    # remainder intact so explicit versions and flavours are never discarded.
+    brands = {brand_of(row) for row in options if brand_of(row) and value.startswith(brand_of(row))}
+    longest_brand = max(brands, key=len) if brands else None
     # Keep every matching version; exact base name must not hide a 2.0 variant.
     def matches(row):
         names = [compact(row.get(k)) for k in ('label', 'product_name', 'standard_product_name')]
+        brand = brand_of(row)
+        if longest_brand and brand != longest_brand:
+            return False
         if any(value in name for name in names):
             return True
+        if longest_brand:
+            product_part = value[len(longest_brand):].removeprefix('的')
+            if len(re.findall(r'[\u4e00-\u9fff]', product_part)) >= 2 and any(product_part in name for name in names[1:]):
+                return True
         # A Chinese shorthand may omit a leading Latin series mark (IGS小金条).
         # Keep digits, flavour suffixes and all matching versions; never erase
         # an explicit Latin series supplied by the user.
         if re.search(r'[a-z]', value) or len(re.findall(r'[\u4e00-\u9fff]', value)) < 2:
             return False
-        brand = compact(row.get('brand') or row.get('standard_brand_name'))
         for key in ('product_name', 'standard_product_name'):
             name = compact(row.get(key))
             alias = re.sub(r'^[a-z]+(?=[\u4e00-\u9fff])', '', name)
