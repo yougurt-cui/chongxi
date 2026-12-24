@@ -333,6 +333,42 @@ MARKET_RULES = {
     '益生元': ('prebiotic_support', 'increase', 'prebiotic'),
 }
 
+# Short display copy for matched market rules in product comparisons. These are
+# structural evaluations, not claims about measured nutrient concentrations.
+COMPARISON_STRENGTH_COPY = {
+    '动物蛋白': '动物蛋白：蛋白质量评价相对较高。',
+    '淀粉碳水': '淀粉碳水：碳水相关负担评价相对较低。',
+    '脂肪': '脂肪：脂肪负担评价相对较低。',
+    '纤维': '纤维：纤维支持评价相对突出。',
+    '益生元': '益生元：益生元支持评价相对突出。',
+}
+
+
+def compact_comparison_nutrition(nutrition):
+    """Shorten each product's display, retaining every matched rule as evidence."""
+    has_strengths = False
+    for pair in nutrition.get('pairs') or []:
+        for product in pair.get('products') or []:
+            grouped = {}
+            compact = []
+            for strength in product.get('strengths') or []:
+                tag = strength.get('title', '').replace('（共同市场优势）', '')
+                copy = COMPARISON_STRENGTH_COPY.get(tag)
+                if not copy:
+                    compact.append(strength)
+                    continue
+                if tag not in grouped:
+                    grouped[tag] = {**strength, 'text': copy, 'rule_ids': [], 'rule_texts': []}
+                    compact.append(grouped[tag])
+                grouped[tag]['rule_ids'].append(strength.get('rule_id'))
+                grouped[tag]['rule_texts'].append(strength.get('rule_text'))
+            product['strengths'] = compact
+            has_strengths = has_strengths or bool(compact)
+    if has_strengths:
+        note = nutrition.get('note') or ''
+        nutrition['note'] = '营养优势为当前市场样本中的相对评价。' + note
+    return nutrition
+
 
 def load_market_advantages(products):
     ids = sorted({int(p['formula_id']) for p in products

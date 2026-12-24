@@ -344,6 +344,9 @@ def attach_report(reply, context, subjects=(), *, scene=None):
     from services.guardian_task_knowledge import nutrition_pairs, nutrition_products, single_nutrition_text, question_pool
     nutrition = (nutrition_pairs(comparisons, pet.get('animal_type'), products) if comparisons else
                  nutrition_products(products) if len(products) == 1 else None)
+    if scene == 'product_comparison' and nutrition:
+        from services.guardian_task_knowledge import compact_comparison_nutrition
+        compact_comparison_nutrition(nutrition)
     community = community_evidence(pet, products)
     basics = pet_summary(pet)
     narration = summarize(basics, products, comparisons, community, scene) if not comparisons else {
