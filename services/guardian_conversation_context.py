@@ -176,6 +176,7 @@ def load(connect, user_id, conversation, state, source_id=None, question=''):
     """Read server-owned history; never accept client-supplied memory or product ids."""
     memory = from_state(user_id, conversation, state)
     memory.pop('trial_comparison_source', None)
+    memory.pop('verified_comparison_followup', None)
     with connect() as conn, conn.cursor() as cur:
         cur.execute('''SELECT id,role,content,result_json,created_at FROM miniprogram_chat_message
             WHERE user_id=%s AND conversation_id=%s AND status='active'
@@ -211,6 +212,19 @@ def load(connect, user_id, conversation, state, source_id=None, question=''):
             if (question == '先分析试吃粮' and result.get('trial_comparison_entry') is True
                     and question in (result.get('context_answer') or {}).get('questions', [])):
                 memory['trial_comparison_source'] = source_id
+            report = result.get('guardian_report') or {}
+            feeding = report.get('feeding') or {}
+            report_products = feeding.get('products') or []
+            report_questions = (report.get('next_steps') or {}).get('questions') or []
+            if (report.get('scene') == 'product_comparison' and question in report_questions
+                    and isinstance(report_products, list) and len(report_products) == 2
+                    and all(isinstance(p, dict) and type(p.get('formula_id')) is int
+                            and p['formula_id'] > 0 for p in report_products)
+                    and report_products[0]['formula_id'] != report_products[1]['formula_id']
+                    and feeding.get('comparisons')):
+                memory['verified_comparison_followup'] = {
+                    'source_id': source_id, 'question': question,
+                    'product_ids': [p['formula_id'] for p in report_products]}
             remember(memory, source)
     memory['source_id'] = source_id
     return memory

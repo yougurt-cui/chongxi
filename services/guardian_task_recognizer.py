@@ -113,6 +113,25 @@ def recognize(question, memory, state, model):
     topics = memory.get('topics', [])
     products = memory.get('products', [])
     active = active_context(memory, state)
+    # A clicked question on a server-validated two-product report already has
+    # an authoritative referent. Interpret explanatory wording against that
+    # report, without asking the model to invent or reselect its identifiers.
+    verified = memory.get('verified_comparison_followup') or {}
+    source_event = next((e for e in events if e.get('id') == source and e.get('role') == 'assistant'), None)
+    ids_from_report = verified.get('product_ids')
+    verified_pair = (source and source_event and verified.get('source_id') == source and verified.get('question') == question
+            and isinstance(ids_from_report, list) and len(ids_from_report) == 2
+            and all(type(i) is int and i > 0 for i in ids_from_report)
+            and ids_from_report[0] != ids_from_report[1]
+            and re.search(r'这两款|这两种|两款粮|两款产品|两种粮|二者|两者', question))
+    if (verified_pair
+            and re.search(r'怎么理解|如何理解|怎样理解|什么意思|意味着什么|怎么看|如何看', question)
+            and not re.search(r'重新(?:完整)?(?:对比|比较)|推荐|换个话题|其他产品', question)):
+        return {'action': 'continue', 'relation': 'continue', 'task': 'explain',
+                'target': '解释原对比报告中的两款粮', 'source_ids': [source],
+                'topic_ids': [t for t in source_event.get('topic_ids', []) if any(x.get('id') == t for x in topics)],
+                'product_ids': ids_from_report[:], 'object_scope': 'memory', 'recognizer_version': 4,
+                'dialogue_act': 'request', 'facts_to_merge': {}, 'business_intent': None, 'product_query': None}
     try:
         value = model(SYSTEM, {
             'question': question, 'source_message_id': source, 'request_contract': contract,
@@ -141,9 +160,16 @@ def recognize(question, memory, state, model):
             raise ValueError('invalid business intent')
         if relation not in RELATIONS or task not in TASKS:
             raise ValueError('invalid task classification')
-        ids = _ids(value.get('source_ids', []), {e['id'] for e in events}, str)
-        tids = _ids(value.get('topic_ids', []), {t['id'] for t in topics}, str)
-        pids = _ids(value.get('product_ids', []), {p['formula_id'] for p in products}, int)
+        if verified_pair and relation in {'continue', 'resume'} and task in {'explain', 'supplement'} and act == 'request':
+            # For an anchored follow-up, identifiers come from the validated
+            # source report, never from the model's reconstructed references.
+            ids = [source]
+            tids = [t for t in source_event.get('topic_ids', []) if any(x.get('id') == t for x in topics)]
+            pids = ids_from_report[:]
+        else:
+            ids = _ids(value.get('source_ids', []), {e['id'] for e in events}, str)
+            tids = _ids(value.get('topic_ids', []), {t['id'] for t in topics}, str)
+            pids = _ids(value.get('product_ids', []), {p['formula_id'] for p in products}, int)
         target = value.get('target', '')
         if not isinstance(target, str) or len(target) > 300:
             raise ValueError('invalid task target')

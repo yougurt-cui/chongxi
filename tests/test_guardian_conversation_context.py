@@ -106,6 +106,32 @@ def test_trial_question_requires_a_valid_marked_source():
     with pytest.raises(ValueError):ctx.load(lambda:conn,'owner',CONV,state,source['id'],'伪造追问')
 
 
+def test_clicked_comparison_question_uses_verified_report_products_not_model_ids():
+    question='这两款粮的蛋白和脂肪差别，日常怎么理解？'
+    source=msg(8,'两款粮的对比结果')
+    source['result']['guardian_report']={'scene':'product_comparison',
+        'feeding':{'products':[{'formula_id':385,'label':'鳕鱼粮'}, {'formula_id':386,'label':'鹿肉粮'}],
+                   'comparisons':[{'left_label':'鳕鱼粮','right_label':'鹿肉粮','status':'comparable','dimensions':[]}]},
+        'next_steps':{'questions':[question]}}
+    source['result_json']=json.dumps(source.pop('result'),ensure_ascii=False)
+    conn,_=db([],source)
+    memory=ctx.load(lambda:conn,'owner',CONV,{'slots':{}},source['id'],question)
+    with patch.object(ctx,'_model',side_effect=AssertionError('verified reference does not need model IDs')):
+        decision=ctx.decide(question,memory,{'slots':{}})
+    assert decision['action']=='continue' and decision['task']=='explain'
+    assert decision['source_ids']==[source['id']] and decision['product_ids']==[385,386]
+    assert (next(e for e in memory['events'] if e['id']==source['id'])['evidence']['comparisons'])
+    with pytest.raises(ValueError):
+        ctx.load(lambda:conn,'owner',CONV,{'slots':{}},source['id'],'伪造问题')
+
+
+def test_verified_comparison_marker_does_not_survive_new_load():
+    memory={'slots':{ctx.SLOT:{**ctx.empty('owner',CONV),
+              'verified_comparison_followup':{'source_id':'old','question':'old','product_ids':[1,2]}}}}
+    conn,_=db([])
+    assert 'verified_comparison_followup' not in ctx.load(lambda:conn,'owner',CONV,memory)
+
+
 @pytest.mark.parametrize('reply',[
     {'action':'compare','product_ids':[11,999],'source_ids':[]},
     {'action':'continue','product_ids':[],'source_ids':['forged']},

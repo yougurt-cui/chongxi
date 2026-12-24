@@ -2236,6 +2236,7 @@ def handle_message(user_id: Any, conversation_id: Any, payload: dict[str, Any]) 
             context_memory['focus'] = {'question': message[:300], 'source_ids': [saved_messages[-1]['id']]}
         context_memory.pop('recommendation_source', None)
         context_memory.pop('trial_comparison_source', None)
+        context_memory.pop('verified_comparison_followup', None)
         state['slots'][dialogue_context.SLOT] = context_memory
     _save_state(state)
     return {"ok": True, "message": saved_messages[-1], "messages": saved_messages}

@@ -55,6 +55,17 @@ def test_failures_do_not_fall_back_to_keyword_comparison():
     assert d['action'] == 'unavailable'
 
 
+def test_anchored_explanation_ignores_model_invented_references():
+    question='这两款哪个区别值得先关注？'
+    m=memory()
+    m['verified_comparison_followup']={'source_id':'2','question':question,'product_ids':[343,342]}
+    model=Mock(return_value={'relation':'continue','task':'explain','source_ids':['foreign'],
+                             'topic_ids':['foreign'], 'product_ids':[999]})
+    decision=recognize(question,m,{},model)
+    assert decision['action']=='continue' and decision['source_ids']==['2']
+    assert decision['product_ids']==[343,342] and decision['topic_ids']==['topic:1']
+
+
 def test_business_continuation_preserves_workflow_and_new_task_is_distinct():
     m = memory(); m['source_id'] = None
     d = recognize('预算每斤50', m, {'primary_intent': 'food_switch', 'current_step': 'budget'},
