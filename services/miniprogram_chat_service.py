@@ -1769,7 +1769,15 @@ def _subject_catalog_lookup(name):
 
 
 def _subject_comparison_turn(user_id, conversation, state, request, client_context):
-    context = _build_context(user_id, conversation, state, [], client_context)
+    try:
+        context = _build_context(user_id, conversation, state, [], client_context)
+    except LookupError:
+        state['slots'].pop(food_subjects.SLOT, None)
+        state.update(current_step=None, missing_slots=[])
+        state['turn_count'] += 1
+        return {'response_type':'text','reply':'当前宠物档案已不可用，请重新选择宠物后再对比。',
+                'result':{'intent':'food_analysis','status':'pet_unavailable',
+                          'turn_no':state['turn_count'],'sequence_no':1}}
     outcome = food_subjects.resolve(request, context, _subject_catalog_lookup)
     state['turn_count'] += 1
     if isinstance(outcome, dict):

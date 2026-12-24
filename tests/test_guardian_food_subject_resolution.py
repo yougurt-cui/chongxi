@@ -83,3 +83,26 @@ def test_missing_pet_is_not_reported_as_database_error():
     reply=subject.resolve(req,{'diet_history_status':'unavailable'},lambda _:[])
     assert '没有选择宠物' in reply['reply']
     assert '暂时无法读取' not in reply['reply']
+
+
+def test_deleted_pet_returns_clarification_not_exception(monkeypatch):
+    from services import miniprogram_chat_service as chat
+    state=chat._default_state('c')
+    req=subject.start(subject.parse_comparison('对比常吃的粮和试用粮'),USER,CONV,state)
+    def missing(*args, **kwargs): raise LookupError('档案不存在')
+    monkeypatch.setattr(chat, '_build_context', missing)
+    reply=chat._subject_comparison_turn(USER,CONV,state,req,{})
+    assert reply['result']['status']=='pet_unavailable'
+    assert subject.SLOT not in state['slots']
+
+
+def test_semantic_role_without_explicit_alias_requires_confirmation():
+    sentence='对比天天投喂的那袋与试用粮'
+    def model(*args,**kwargs):
+        return {'subjects':[{'text':'天天投喂的那袋','role':'current'}, {'text':'试用粮','role':'trial'}]}
+    parsed=subject.parse_comparison(sentence,model=model)
+    assert parsed[0]['role']=='current' and parsed[0]['semantic_candidate']
+    req=subject.start(parsed,USER,CONV,{'slots':{}})
+    reply=subject.resolve(req,deepcopy(DIET),lambda _:[])
+    assert reply['result']['status']=='subject_confirmation_needed'
+    assert 'resolved' not in req['subjects'][0]

@@ -14,7 +14,7 @@ def _role(text):
     s = text.strip(' 的，,。？！?！')
     if re.search(r'试用|试吃|试粮|小样|试用装', s): return 'trial'
     if re.search(r'上传|投稿|发的(?:图|照片)|照片里|图片里', s): return 'uploaded'
-    if re.search(r'常吃|经常吃|平时吃|一直吃|长期吃|日常吃|平常吃|常喂|平时喂|一直喂|经常喂|长期喂|平常喂', s): return 'habitual'
+    if re.search(r'常吃|经常吃|平时吃|一直吃|长期吃|日常吃|平常吃|常喂|平时喂|一直喂|经常喂|长期喂|平常喂|天天喂|每天吃|每天喂', s): return 'habitual'
     if re.search(r'当前|现在|目前|正在|在吃|在喂', s): return 'current'
     if re.search(r'历史|以前|之前|过去|原来|上次吃|曾经|吃过', s): return 'history'
     if s in {'新粮','新猫粮','旧粮','原粮'} or re.search(r'新买|刚买|准备买', s) or re.fullmatch(r'(?:这|那|前|后)(?:个|款|种|袋|包|者)?(?:粮|猫粮|产品|食品)?', s): return 'context'
@@ -29,13 +29,16 @@ def parse_comparison(message, model=None, context=None):
     query = re.sub(r'^(?:请|帮我|麻烦)?(?:帮我)?(?:对比|比较)(?:一下|下)?\s*', '', text)
     query = re.sub(r'(?:有什么区别|有何区别|的区别|区别|差异|哪个好|哪款好|对比一下|比较一下)[？?。！!]*$', '', query).strip()
     parts = [p.strip() for p in re.split(r'\s*(?:和|与| versus | vs\.? | VS |、)\s*', query) if p.strip()]
+    fallback = None
     if len(parts) == 2:
         roles = [_role(p) for p in parts]
         if set(roles) & SPECIAL:
-            return [{'text':p, 'role':r} for p, r in zip(parts, roles)]
+            ambiguous = [r == 'named' and bool(re.search(r'天天|每天|给它|那袋|那包|之前|以前|原来|平常|平时', p)) for p, r in zip(parts,roles)]
+            fallback = [{'text':p, 'role':'context' if uncertain else r} for p,r,uncertain in zip(parts,roles,ambiguous)]
+            if not any(ambiguous): return fallback
     # An optional semantic parser only identifies original quoted spans and roles.
-    # Never accepts identifiers or creates facts; if uncertain, defer to old router.
-    if not model or not re.search(r'常|平时|平常|日常|试用|试吃|试粮|小样|上传|投稿|照片|图片', text): return None
+    # Never accepts identifiers or creates facts; if uncertain, ask about the reference.
+    if not model or not re.search(r'常|平时|平常|日常|天天|每天|那袋|那包|之前|以前|原来|新买|新粮|旧粮|试用|试吃|试粮|小样|上传|投稿|照片|图片', text): return fallback
     try:
         value = model('''只识别用户要求比较的两个食品主体，不作推断或回答。返回JSON {"subjects":[{"text":"用户原文连续片段","role":"habitual|current|history|trial|uploaded|context|named"}, ...]}。
 常吃/平时吃为habitual，当前绑定为current，以前吃过为history，试用为trial，上传为uploaded，这款/那款为context，明确产品名为named。新粮含义不明确时不要猜为current或trial；信息不足返回空数组。不得输出产品ID。''',
@@ -43,13 +46,15 @@ def parse_comparison(message, model=None, context=None):
         subjects = value.get('subjects') if isinstance(value,dict) else None
         if (not isinstance(subjects,list) or len(subjects)!=2 or
             any(not isinstance(x,dict) or x.get('role') not in ROLES or not isinstance(x.get('text'),str)
-                or not x['text'].strip() or x['text'] not in text or _role(x['text']) != x['role']
+                or not x['text'].strip() or x['text'] not in text
+                or (_role(x['text']) != x['role'] and _role(x['text']) != 'named')
                 for x in subjects) or
             len({x['text'] for x in subjects}) != 2 or not ({x['role'] for x in subjects} & SPECIAL)):
-            return None
-        return [{'text':x['text'], 'role':x['role']} for x in subjects]
+            return fallback
+        return [{'text':x['text'], 'role':x['role'],
+                 'semantic_candidate':_role(x['text']) != x['role']} for x in subjects]
     except Exception:
-        return None
+        return fallback
 
 
 def _label(row):
@@ -124,7 +129,7 @@ def resolve(request, context, lookup):
             if not request.get('pet_id'):
                 return needs_text_reply(request,index,'还没有选择宠物，请先选择宠物查看口粮记录，或直接提供这款粮的完整产品名称。')
             choices=diet_candidates(context,role)
-            if role=='current' and len(choices)==1:
+            if role=='current' and len(choices)==1 and not subject.get('semantic_candidate'):
                 subject['resolved']={**choices[0],'confirmed_by':'profile'};continue
             if choices:
                 label='常吃的粮' if role=='habitual' else '历史粮' if role=='history' else '当前粮'
@@ -150,7 +155,7 @@ def resolve(request, context, lookup):
             mention=subject['text']
             if mention in {'新粮','新猫粮','旧粮','原粮'} or re.search(r'新买|刚买|准备买', mention):
                 return needs_text_reply(request,index,'请确认你说的是哪款粮，提供品牌和完整产品名称。')
-            if len(refs)==1:
+            if len(refs)==1 and not subject.get('semantic_candidate'):
                 subject['resolved']={**refs[0],'confirmed_by':'conversation_reference'};continue
             if len(refs)==2 and ('前者' in mention or '后者' in mention):
                 subject['resolved']={**refs[0 if '前者' in mention else 1], 'confirmed_by':'conversation_reference'};continue
