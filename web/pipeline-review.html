@@ -191,10 +191,11 @@
     .task-dashboard-table th:nth-child(1) { width: 23%; }
     .task-dashboard-table th:nth-child(2) { width: 12%; }
     .task-dashboard-table th:nth-child(3) { width: 12%; }
-    .task-dashboard-table th:nth-child(4) { width: 28%; }
+    .task-dashboard-table th:nth-child(4) { width: 24%; }
     .task-dashboard-table th:nth-child(5) { width: 15%; }
-    .task-dashboard-table th:nth-child(6) { width: 10%; }
+    .task-dashboard-table th:nth-child(6) { width: 14%; }
     .task-dashboard-table td { overflow-wrap: anywhere; }
+    .task-list-actions { display: flex; flex-wrap: wrap; gap: 8px; }
     .task-dashboard-table th:last-child, .task-dashboard-table td:last-child { position: sticky; right: 0; z-index: 1; background: #fff; box-shadow: -3px 0 6px rgba(24,39,75,.08); }
     .task-dashboard-table th:last-child { background: var(--panel-soft); z-index: 2; }
     .task-detail-node { padding: 12px; border: 1px solid var(--line); border-radius: 8px; margin: 8px 0; }
@@ -2116,8 +2117,23 @@
         row.innerHTML = `<td><strong>${escapeHtml(item.payload.brand_name || "")} ${escapeHtml(item.payload.product_name || "未标注产品")}</strong><div class="muted task-id">${escapeHtml(item.task_id)}</div><div class="muted">${escapeHtml(item.task_type)}</div></td>
           <td>${escapeHtml(taskStage(item))}</td><td><span class="status-badge">${escapeHtml(labels[activeNodeView])}</span></td>
           <td class="reason-cell">${escapeHtml(taskNextStep(item))}</td><td class="muted">${escapeHtml(formatPipelineBeijingTime(item.updated_at))}</td>
-          <td><button class="small-button" type="button">${activeNodeView === "attention" ? "处理任务" : "查看详情"}</button></td>`;
-        row.querySelector("button").addEventListener("click", () => openTaskDetail(item));
+          <td><div class="task-list-actions"><button class="small-button" data-action="details" type="button">${activeNodeView === "attention" ? "处理任务" : "查看详情"}</button>${activeNodeView === "cancelled" ? "" : '<button class="small-button danger" data-action="cancel" type="button">作废</button>'}</div></td>`;
+        row.querySelector('[data-action="details"]').addEventListener("click", () => openTaskDetail(item));
+        const cancelButton = row.querySelector('[data-action="cancel"]');
+        if (cancelButton) cancelButton.addEventListener("click", async () => {
+          if (!window.confirm(`确认作废任务 ${item.task_id.slice(0, 8)}？作废后可在“已作废”中查看。`)) return;
+          cancelButton.disabled = true;
+          try {
+            await api(`/api/orchestrator/tasks/${encodeURIComponent(item.task_id)}/cancel`, {
+              method: "POST", headers: {"Content-Type": "application/json"},
+              body: JSON.stringify({reason: "任务列表人工作废"}),
+            });
+            showToast("任务已作废");
+            await loadItems();
+          } catch (error) {
+            showToast(error instanceof Error ? error.message : "作废失败", "error");
+          } finally { cancelButton.disabled = false; }
+        });
         rowsEl.appendChild(row);
       });
     }
