@@ -915,7 +915,7 @@
                 <th>状态</th>
                 <th>失败原因</th>
                 <th>输入摘要</th>
-                <th>更新时间</th>
+                <th>更新时间（北京时间）</th>
                 <th>操作</th>
               </tr>
             </thead>
@@ -2021,6 +2021,20 @@
       return text.length > maxLength ? `${text.slice(0, maxLength)}...` : text;
     }
 
+    // Pipeline timestamps are stored as UTC DATETIME values without an offset.
+    function formatPipelineBeijingTime(value) {
+      if (!value) return "-";
+      const raw = String(value).trim();
+      const iso = raw.replace(" ", "T");
+      const date = new Date(/(?:Z|[+-]\d{2}:?\d{2})$/i.test(iso) ? iso : `${iso}Z`);
+      if (Number.isNaN(date.getTime())) return raw;
+      const parts = new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit",
+        hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+      }).formatToParts(date).reduce((result, part) => (result[part.type] = part.value, result), {});
+      return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}:${parts.second}`;
+    }
+
     function textFromOutput(output) {
       return (output && (output.ocr_text || output.text)) || "";
     }
@@ -2084,7 +2098,7 @@
           <td><span class="status-badge">${cancelledView ? "已作废" : (item.node_status === "failed" ? "执行失败" : item.node_status)}</span></td>
           <td class="reason-cell">${item.node_error_message || "需要人工确认"}</td>
           <td class="payload-cell">${payloadSummary(item.task_payload, item.formula_id)}</td>
-          <td class="muted">${item.node_updated_at}</td>
+          <td class="muted">${escapeHtml(formatPipelineBeijingTime(cancelledView ? item.task_updated_at : item.node_updated_at))}</td>
           <td>
             <div class="row-actions">
               <button class="small-button secondary" data-action="output" type="button">查看输出</button>
@@ -2187,7 +2201,7 @@
           <td><span class="status-badge">${escapeHtml(phaseText)}</span><div class="muted" style="margin-top:6px;">标准化率 ${coverage}</div></td>
           <td class="reason-cell">${escapeHtml(reviewText)}</td>
           <td class="payload-cell">${(item.unmatched_names || []).map(escapeHtml).join("<br>") || "原料已全部确认"}</td>
-          <td class="muted">${escapeHtml(item.node_updated_at)}</td>
+          <td class="muted">${escapeHtml(formatPipelineBeijingTime(item.node_updated_at))}</td>
           <td><div class="row-actions">
             <button class="small-button secondary" data-action="formal-image" type="button" ${uploadedImageIds(item.task_payload).length ? "" : "disabled title=\"没有上传图片\""}>查看用户上传图片</button>
             <button class="small-button secondary" data-action="formal-product" type="button">确认产品</button>
