@@ -214,3 +214,58 @@ def test_rollout_keeps_legacy_dependency_valid_without_relabeling(monkeypatch):
 def test_compatibility_manifest_matches_exact_previous_algorithm():
     assert calc.algorithm_fingerprint(compatible=True) == 'b039e6dc1fb5fab9d8c8afca35961d6437f3277fa407ccead8735aeef6700b6e'
     assert calc.algorithm_fingerprint() != calc.algorithm_fingerprint(compatible=True)
+
+
+def test_quality_flag_order_does_not_invalidate_run_snapshot():
+    original = {'standard_brand_name': 'A', 'result_stage': 'provisional',
+                'quality_flags_json': ['ingredient_proxy', 'nutrition_incomplete'],
+                'nutrition_json': {'protein': 44}, 'normalized_ingredients_json': ['鸡肉', '鱼油']}
+    run = {'input_json': json.dumps(original, ensure_ascii=False),
+           'input_fingerprint': calc.input_fingerprint(original)}
+    current = {**original, 'quality_flags_json': json.dumps(['nutrition_incomplete', 'ingredient_proxy'])}
+    assert calc.input_fingerprint(current) != run['input_fingerprint']  # Stored keys are unchanged.
+    assert calc._input_matches_run(current, run)
+    assert not calc._input_matches_run({**current, 'quality_flags_json': ['ingredient_proxy']}, run)
+    assert not calc._input_matches_run({**current, 'quality_flags_json': ['ingredient_proxy', 'nutrition_incomplete', 'ingredient_proxy']}, run)
+    assert not calc._input_matches_run({**current, 'nutrition_json': {'protein': 45}}, run)
+    assert not calc._input_matches_run({**current, 'normalized_ingredients_json': ['鱼油', '鸡肉']}, run)
+    assert not calc._input_matches_run(current, {**run, 'input_fingerprint': 'not-the-snapshot'})
+    assert not calc._input_matches_run(current, {**run, 'input_json': None})
+
+
+def test_publish_accepts_only_quality_flag_reordering():
+    original = {'result_stage': 'provisional', 'quality_flags_json': ['ingredient_proxy', 'nutrition_incomplete']}
+    changed_order = {**original, 'quality_flags_json': ['nutrition_incomplete', 'ingredient_proxy']}
+    run = {'id': 5, 'formula_id': 1, 'input_json': json.dumps(original),
+           'input_fingerprint': calc.input_fingerprint(original), 'dependency_fingerprint': 'rules',
+           'result_stage': 'provisional'}
+    conn, cur = connection()
+    cur.fetchone.side_effect = [{'task_status': 'processing'},
+                                {'node_status': 'running', 'claim_token': 'owner'},
+                                changed_order, {'requested_run_id': 5}]
+    with patch.object(calc, 'task_run', return_value=run), patch.object(calc, 'read_input', return_value=changed_order), \
+         patch.object(calc, 'dependency_fingerprint', return_value='rules'), \
+         patch.object(calc, 'capture_bundle', return_value={}), patch.object(calc, 'connect', return_value=conn):
+        result = calc.publish('task', 'batch', claim_token='owner')
+    assert result == {'result_id': '5', 'result_stage': 'provisional'}
+    conn.commit.assert_called_once()
+
+
+def test_quality_flag_fix_preserves_both_known_scoring_versions():
+    calc.algorithm_fingerprint.cache_clear()
+    assert calc.algorithm_fingerprint() == 'b3c2aeeeaf9d6f1aac8ef9ffc8e6a2e3d47deb6c6e3ed912a2a428d0fd251370'
+    assert calc.algorithm_fingerprint(compatible=True) == 'b039e6dc1fb5fab9d8c8afca35961d6437f3277fa407ccead8735aeef6700b6e'
+
+
+def test_later_algorithm_file_edit_does_not_use_compatibility_manifest(monkeypatch):
+    from pathlib import Path
+    original_read_bytes = Path.read_bytes
+    def changed_read_bytes(path):
+        content = original_read_bytes(path)
+        return content + b'\n# later scoring edit\n' if path.name == 'formula_calculation_service.py' else content
+    calc.algorithm_fingerprint.cache_clear()
+    with monkeypatch.context() as m:
+        m.setattr(Path, 'read_bytes', changed_read_bytes)
+        assert calc.algorithm_fingerprint() != 'b3c2aeeeaf9d6f1aac8ef9ffc8e6a2e3d47deb6c6e3ed912a2a428d0fd251370'
+        assert calc.algorithm_fingerprint(compatible=True) is None
+    calc.algorithm_fingerprint.cache_clear()

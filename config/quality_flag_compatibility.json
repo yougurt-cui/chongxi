@@ -1,0 +1,9 @@
+{
+  "description": "Treat this exact quality-flag comparison fix as scoring-compatible; future edits invalidate normally.",
+  "changed_files": {
+    "services/formula_calculation_service.py": {
+      "previous": "6923c7fe065e904d47858a4bd66f6dc806326c6207ed88411a64f005a7e35b8c",
+      "current": "5905b286de007dbd1d63083fe333611bc3612ea19aa521b292aff3c410817657"
+    }
+  }
+}

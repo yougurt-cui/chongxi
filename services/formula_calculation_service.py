@@ -51,6 +51,31 @@ def input_fingerprint(row):
     return digest(value)
 
 
+def _input_matches_run(row, run):
+    """Accept a reordered quality-flag list without changing stored cache keys.
+
+    A legacy run's snapshot must first match its recorded fingerprint. All other
+    input fields and duplicate flag counts remain significant.
+    """
+    expected = run.get('input_fingerprint')
+    if input_fingerprint(row) == expected:
+        return True
+    try:
+        snapshot = decoded(run.get('input_json'), None)
+        if not isinstance(snapshot, dict) or input_fingerprint(snapshot) != expected:
+            return False
+        flags = decoded(row.get('quality_flags_json'), [])
+        old_flags = decoded(snapshot.get('quality_flags_json'), [])
+        if not all(isinstance(items, list) and all(isinstance(v, str) for v in items)
+                   for items in (flags, old_flags)):
+            return False
+        current = {**row, 'quality_flags_json': sorted(flags)}
+        original = {**snapshot, 'quality_flags_json': sorted(old_flags)}
+        return input_fingerprint(current) == input_fingerprint(original)
+    except (TypeError, ValueError):
+        return False
+
+
 @lru_cache(maxsize=1)
 def algorithm_fingerprint(compatible=False):
     root = Path(__file__).resolve().parents[1]
@@ -65,6 +90,17 @@ def algorithm_fingerprint(compatible=False):
               root / 'services/catfood_standardization_service.py',
               root / 'services/formula_calculation_service.py']
     hashes = {str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(paths)}
+    # This narrowly scoped publication-validation fix does not change scores.
+    # Substitute its previous hash only for the exact reviewed file contents;
+    # any later edit restores normal algorithm invalidation.
+    try:
+        manifest = json.loads((root / 'config/quality_flag_compatibility.json').read_text())
+        overrides = manifest['changed_files']
+        if overrides and all(hashes.get(path) == pair['current'] for path, pair in overrides.items()):
+            for path, pair in overrides.items():
+                hashes[path] = pair['previous']
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
     if compatible:
         manifest_path = root / 'config/estimated_compound_compatibility.json'
         try:
@@ -213,7 +249,7 @@ def begin(task_id, formula_id, *, _input=None, _dependencies=None, _expected_run
                 if current.get('run_id') != _expected_run_id or current.get('requested_run_id') != _expected_run_id:
                     raise CalculationSuperseded('计算版本已被替代')
                 cur.execute('SELECT * FROM catfood_formula_feature_input WHERE formula_id=%s FOR UPDATE', (formula_id,))
-                if input_fingerprint(cur.fetchone() or {}) != fingerprint:
+                if not _input_matches_run(cur.fetchone() or {}, {'input_json': row, 'input_fingerprint': fingerprint}):
                     raise CalculationSuperseded('计算输入已更新')
             cur.execute('''INSERT INTO formula_calculation_run
                 (formula_id,calculation_key,input_fingerprint,dependency_fingerprint,input_json,status,result_stage)
@@ -354,7 +390,7 @@ def publish(task_id, batch_id, *, claim_token=None):
     if not run:
         raise ValueError('缺少本次计算版本')
     formula_id = int(run['formula_id'])
-    if (input_fingerprint(read_input(formula_id)) != run['input_fingerprint']
+    if (not _input_matches_run(read_input(formula_id), run)
             or dependency_fingerprint() != run['dependency_fingerprint']):
         raise CalculationSuperseded('计算期间输入或规则已更新，请重新计算；旧结果未被覆盖')
     bundle = capture_bundle(formula_id, batch_id, run)
@@ -369,7 +405,7 @@ def publish(task_id, batch_id, *, claim_token=None):
             if node.get('node_status') != 'running' or node.get('claim_token') != claim_token:
                 raise ValueError('执行已被重置，旧任务不发布结果')
             cur.execute('SELECT * FROM catfood_formula_feature_input WHERE formula_id=%s FOR UPDATE', (formula_id,))
-            if input_fingerprint(cur.fetchone() or {}) != run['input_fingerprint']:
+            if not _input_matches_run(cur.fetchone() or {}, run):
                 raise CalculationSuperseded('输入已经更新，旧任务不发布结果')
             cur.execute('SELECT requested_run_id FROM formula_calculation_current WHERE formula_id=%s FOR UPDATE', (formula_id,))
             if int(cur.fetchone()['requested_run_id']) != int(run['id']):
