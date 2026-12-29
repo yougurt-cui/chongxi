@@ -898,6 +898,7 @@
         </div>
         <div class="row-actions">
           <button id="nodeExceptionFilter" class="button secondary" type="button">异常待处理</button>
+          <button id="nodeCancelledFilter" class="button secondary" type="button">已作废</button>
           <button id="nodeFormalizationFilter" class="button secondary" type="button">初算待转正式</button>
           <button id="refresh" class="button secondary" type="button">刷新</button>
         </div>
@@ -1827,6 +1828,7 @@
     const identitySummaryEl = document.getElementById("identitySummary");
     const identityRefreshBtn = document.getElementById("identityRefresh");
     const nodeExceptionFilter = document.getElementById("nodeExceptionFilter");
+    const nodeCancelledFilter = document.getElementById("nodeCancelledFilter");
     const nodeFormalizationFilter = document.getElementById("nodeFormalizationFilter");
     const brandIdentityTab = document.getElementById("brandIdentityTab");
     const productIdentityTab = document.getElementById("productIdentityTab");
@@ -2058,7 +2060,9 @@
     }
 
     function renderItems(items) {
-      summaryEl.textContent = `${items.length} 个待处理节点`;
+      const cancelledView = activeNodeView === "cancelled";
+      summaryEl.textContent = cancelledView ? `${items.length} 个已作废任务` : `${items.length} 个待处理节点`;
+      emptyEl.textContent = cancelledView ? "暂无已作废任务。" : "暂无需要处理的节点。";
       rowsEl.innerHTML = "";
       emptyEl.style.display = items.length ? "none" : "block";
       if (!items.length) {
@@ -2077,7 +2081,7 @@
             <div style="font-weight:800;color:#102236;">${item.node_name}</div>
             <div class="muted" style="margin-top:4px;">${item.node_code}</div>
           </td>
-          <td><span class="status-badge">${item.node_status === "failed" ? "执行失败" : item.node_status}</span></td>
+          <td><span class="status-badge">${cancelledView ? "已作废" : (item.node_status === "failed" ? "执行失败" : item.node_status)}</span></td>
           <td class="reason-cell">${item.node_error_message || "需要人工确认"}</td>
           <td class="payload-cell">${payloadSummary(item.task_payload, item.formula_id)}</td>
           <td class="muted">${item.node_updated_at}</td>
@@ -2085,10 +2089,9 @@
             <div class="row-actions">
               <button class="small-button secondary" data-action="output" type="button">查看输出</button>
               ${uploadedImageIds(item.task_payload).length ? '<button class="small-button secondary" data-action="image" type="button">查看图片</button>' : ""}
-              ${item.node_code === "product_standardize" && reviewCandidateId ? '<button class="small-button" data-action="product-review" type="button">审核产品候选</button>' : ""}
-              ${item.node_code === "ocr_formula" && item.node_status !== "failed" ? '<button class="small-button" data-action="ocr" type="button">OCR 修改</button>' : ""}
-              <button class="small-button secondary" data-action="reextract" type="button">重新抽取</button>
-              <button class="small-button danger" data-action="cancel" type="button">作废</button>
+              ${!cancelledView && item.node_code === "product_standardize" && reviewCandidateId ? '<button class="small-button" data-action="product-review" type="button">审核产品候选</button>' : ""}
+              ${!cancelledView && item.node_code === "ocr_formula" && item.node_status !== "failed" ? '<button class="small-button" data-action="ocr" type="button">OCR 修改</button>' : ""}
+              ${cancelledView ? "" : '<button class="small-button secondary" data-action="reextract" type="button">重新抽取</button><button class="small-button danger" data-action="cancel" type="button">作废</button>'}
             </div>
           </td>
         `;
@@ -2102,7 +2105,7 @@
         const imageButton = row.querySelector('[data-action="image"]');
         if (imageButton) imageButton.addEventListener("click", () => showUploadedImages(item.task_payload || {}));
 
-        row.querySelector('[data-action="cancel"]').addEventListener("click", async () => {
+        row.querySelector('[data-action="cancel"]')?.addEventListener("click", async () => {
           if (!window.confirm("确认作废整个编排任务？")) return;
           await runAction(async () => {
             await api(`/api/orchestrator/tasks/${item.task_id}/cancel`, {
@@ -2141,7 +2144,7 @@
           });
         }
 
-        row.querySelector('[data-action="reextract"]').addEventListener("click", async () => {
+        row.querySelector('[data-action="reextract"]')?.addEventListener("click", async () => {
           await runAction(async () => {
             await api(`/api/orchestrator/tasks/${item.task_id}/nodes/${item.node_code}/reextract`, {
               method: "POST",
@@ -2964,7 +2967,9 @@
       try {
         const path = activeNodeView === "formalization"
           ? "/api/orchestrator/formalization-reviews?limit=100"
-          : "/api/orchestrator/reviews?limit=100&statuses=need_review,failed";
+          : activeNodeView === "cancelled"
+            ? "/api/orchestrator/reviews?limit=100&view=cancelled"
+            : "/api/orchestrator/reviews?limit=100&statuses=need_review,failed";
         const data = await api(path);
         if (activeNodeView === "formalization") renderFormalizationItems(data.items || []);
         else renderItems(data.items || []);
@@ -4325,12 +4330,21 @@
       activeNodeView = "exceptions";
       nodeExceptionFilter.classList.remove("secondary");
       nodeFormalizationFilter.classList.add("secondary");
+      nodeCancelledFilter.classList.add("secondary");
+      loadItems();
+    });
+    nodeCancelledFilter.addEventListener("click", () => {
+      activeNodeView = "cancelled";
+      nodeCancelledFilter.classList.remove("secondary");
+      nodeExceptionFilter.classList.add("secondary");
+      nodeFormalizationFilter.classList.add("secondary");
       loadItems();
     });
     nodeFormalizationFilter.addEventListener("click", () => {
       activeNodeView = "formalization";
       nodeFormalizationFilter.classList.remove("secondary");
       nodeExceptionFilter.classList.add("secondary");
+      nodeCancelledFilter.classList.add("secondary");
       loadItems();
     });
     identityRefreshBtn.addEventListener("click", loadIdentityItems);

@@ -155,3 +155,26 @@ def test_repair_incomplete_brand_standardize_output(monkeypatch):
     assert repaired["brand_status"] == "matched"
     assert repaired["brand_id"] == 12
     assert repaired["source_id"] == 463
+
+
+def test_review_queries_separate_cancelled_tasks(monkeypatch):
+    from unittest.mock import MagicMock
+
+    cursor = MagicMock()
+    cursor.fetchall.return_value = []
+    conn = MagicMock()
+    conn.cursor.return_value.__enter__.return_value = cursor
+    monkeypatch.setattr(service, 'init_db', lambda: None)
+    monkeypatch.setattr(service, '_connect', lambda: conn)
+    conn.__enter__.return_value = conn
+
+    service.list_review_items(limit=100)
+    query, params = cursor.execute.call_args.args
+    assert 't.task_status <> %s' in query
+    assert params == ('need_review', 'failed', 'cancelled', 100)
+
+    service.list_review_items(limit=100, cancelled=True)
+    query, params = cursor.execute.call_args.args
+    assert 't.task_status = %s' in query
+    assert 'SELECT n2.node_code' in query
+    assert params == ('cancelled', 100)

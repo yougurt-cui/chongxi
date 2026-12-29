@@ -120,6 +120,7 @@ def orchestrator_reviews():
         result = list_review_items(
             limit=int(request.args.get("limit") or 50),
             statuses=statuses or None,
+            cancelled=request.args.get("view") == "cancelled",
         )
         return jsonify(result), 200
     except Exception as exc:

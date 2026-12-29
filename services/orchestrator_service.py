@@ -1565,7 +1565,7 @@ def _coerce_int(value: Any) -> int | None:
         return None
 
 
-def list_review_items(limit: int = 50, statuses: list[str] | None = None) -> dict[str, Any]:
+def list_review_items(limit: int = 50, statuses: list[str] | None = None, *, cancelled: bool = False) -> dict[str, Any]:
     init_db()
     limit = max(1, min(int(limit or 50), 200))
     allowed_statuses = [
@@ -1576,6 +1576,18 @@ def list_review_items(limit: int = 50, statuses: list[str] | None = None) -> dic
     if not allowed_statuses:
         allowed_statuses = [NODE_NEED_REVIEW, NODE_FAILED]
     placeholders = ", ".join(["%s"] * len(allowed_statuses))
+    if cancelled:
+        # One representative node per cancelled task, including tasks whose nodes were skipped.
+        condition = """t.task_status = %s AND n.node_code = (
+            SELECT n2.node_code FROM pipeline_task_node n2 WHERE n2.task_id = t.id
+            ORDER BY (n2.node_status = 'failed') DESC, n2.updated_at DESC, n2.node_code LIMIT 1
+        )"""
+        params = (TASK_CANCELLED, limit)
+        order_by = "t.updated_at"
+    else:
+        condition = f"n.node_status IN ({placeholders}) AND t.task_status <> %s"
+        params = (*allowed_statuses, TASK_CANCELLED, limit)
+        order_by = "n.updated_at"
     with _connect() as conn:
         with conn.cursor() as cursor:
             cursor.execute(
@@ -1609,11 +1621,11 @@ def list_review_items(limit: int = 50, statuses: list[str] | None = None) -> dic
                     ON fi.task_id = n.task_id AND fi.node_code = 'formula_input_build'
                 LEFT JOIN pipeline_node_output fs
                     ON fs.task_id = n.task_id AND fs.node_code = 'formula_standardize'
-                WHERE n.node_status IN ({placeholders})
-                ORDER BY n.updated_at DESC
+                WHERE {condition}
+                ORDER BY {order_by} DESC
                 LIMIT %s
                 """,
-                (*allowed_statuses, limit),
+                params,
             )
             rows = cursor.fetchall()
 
