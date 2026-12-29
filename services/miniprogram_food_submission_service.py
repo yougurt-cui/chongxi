@@ -97,6 +97,7 @@ def init_food_submission_tables() -> None:
 
 
 def _initialize_food_submission_tables() -> None:
+    from services.temp_product_service import init_temp_product_tables
     with _connect() as conn:
         with conn.cursor() as cursor:
             cursor.execute(
@@ -154,6 +155,7 @@ def _initialize_food_submission_tables() -> None:
                 """
             )
         conn.commit()
+    init_temp_product_tables()
 
 
 def _safe_stem(value: Any) -> str:
@@ -211,6 +213,8 @@ def _status_label(row: dict[str, Any]) -> str:
         return "未通过"
     if row.get("publish_status") == "published":
         return "已收录"
+    if row.get("is_temporary") and row.get("result_available"):
+        return "已完成（临时商品）"
     if row.get("review_status") == "approved":
         return "审核通过，正在生成产品数据"
     if row.get("recognition_status") == "failed":
@@ -234,7 +238,11 @@ def _recognition_feedback(row: dict[str, Any]) -> dict[str, Any]:
         "unrecognized": "这次没有读到完整配料表。请拍包装背面的配料表近照，让文字完整、清晰、不反光；可另拍一张营养成分保证值。",
         "needs_review": "识别内容尚需核对，暂时不能用于分析。请重新拍摄清晰完整的配料表和营养成分保证值。",
         "failed": "识别服务暂时未能完成处理。请稍后重新上传；若照片不清晰，可先补拍配料表近照。",
-        "success": "配料表已识别，可交给管家分析；产品收录还需审核。",
+        "success": (
+            "已完成配料表分析，可直接与正式商品库产品对比。"
+            if row.get("result_available")
+            else "配料表已识别，可交给管家分析；产品收录还需审核。"
+        ),
     }
     # Guard old records that were marked successful solely from a source ID.
     if status == "success" and not has_ingredients:
@@ -275,7 +283,7 @@ def _customer_processing_stage(task_status, nodes):
     active = active or next((n for n in remaining if n['node_status'] == 'ready'), None) or next(iter(remaining), {})
     code = active.get('node_code')
     stage = ('正在接收照片' if code == 'upload_check' else '读取包装文字' if code == 'ocr_formula'
-             else '生成分析结果' if code in {'ingredient_standardize', 'product_portrait_summary', 'formula_profile', 'market_profile_build'}
+             else '生成分析结果' if code in {'temp_product_process', 'ingredient_standardize', 'product_portrait_summary', 'formula_profile', 'market_profile_build'}
              else '整理配料与营养')
     stage = {'done': '分析完成', 'cancelled': '已撤销', 'failed': '分析暂未完成',
              'need_review': '等待资料核对', 'waiting_input': '等待补充资料'}.get(task_status, stage)
@@ -314,6 +322,11 @@ def _sync_recognition(row: dict[str, Any], *, persist: bool = True) -> dict[str,
     outputs = task.get("outputs") or {}
     output = outputs.get("ocr_formula") or {}
     node_statuses = {n.get("node_code"): n.get("node_status") for n in task.get("nodes", [])}
+
+    # Isolated Requirement 74 temporary product flow (catfood_temp_analysis)
+    if task.get("task_type") == "catfood_temp_analysis":
+        return _sync_temp_recognition(row, task, output, outputs, persist=persist)
+
     brand = outputs.get("brand_standardize") or {}
     product = outputs.get("product_standardize") or {}
     formula = outputs.get("formula_standardize") or {}
@@ -418,6 +431,183 @@ def _sync_recognition(row: dict[str, Any], *, persist: bool = True) -> dict[str,
             "review_status": values['review_status'] if not versioned or auto_completed else ('rejected' if row.get('review_status') == 'rejected' else 'pending')}
 
 
+def _sync_temp_recognition(
+    row: dict[str, Any],
+    task: dict[str, Any],
+    ocr_output: dict[str, Any],
+    outputs: dict[str, Any],
+    *,
+    persist: bool = True,
+) -> dict[str, Any]:
+    """Sync a Requirement 74 isolated temp-product submission without touching formal tables."""
+    from services.formula_calculation_service import enabled, published
+    from services.guardian_food_analysis_service import load_nutrition, load_risks
+    from services.guardian_product_portrait_service import load_product_portraits
+    from services.temp_product_service import DEFAULT_TEMP_NAME, get_temp_record_by_submission
+
+    recognition_status = _recognition_status(task, ocr_output)
+    temp_out = outputs.get("temp_product_process") or {}
+    temp_rec = get_temp_record_by_submission(row["id"]) if row.get("id") else None
+
+    source_type = (temp_rec or {}).get("source_type") or temp_out.get("source_type") or "temporary"
+    is_formal_hit = source_type == "formal_matched"
+    is_temporary = not is_formal_hit and bool(temp_rec or temp_out.get("temp_formula_id"))
+
+    formal_formula_id = (temp_rec or {}).get("formal_formula_id") or temp_out.get("formula_id")
+    formal_product_id = (temp_rec or {}).get("formal_product_id") or temp_out.get("standard_product_id")
+    temp_formula_id = (temp_rec or {}).get("temp_formula_id") or temp_out.get("temp_formula_id")
+    temp_fp_id = (temp_rec or {}).get("temp_fingerprint_id") or temp_out.get("temp_fingerprint_id")
+
+    display_brand = (
+        (temp_rec or {}).get("display_brand_name")
+        or temp_out.get("display_brand")
+        or _clean(row.get("claimed_brand"))
+        or _clean(ocr_output.get("brand"))
+    )
+    display_product = (
+        (temp_rec or {}).get("display_product_name")
+        or temp_out.get("display_product_name")
+        or _clean(row.get("claimed_product_name"))
+        or _clean(ocr_output.get("product_name"))
+    )
+    ocr_brand = (temp_rec or {}).get("ocr_brand_name") or ocr_output.get("brand") or row.get("recognized_brand")
+    ocr_product = (temp_rec or {}).get("ocr_product_name") or ocr_output.get("product_name") or row.get("recognized_product_name")
+    catalog_key = (
+        (temp_rec or {}).get("catalog_key")
+        or temp_out.get("catalog_key")
+        or (f"formula:{int(formal_formula_id)}" if is_formal_hit and formal_formula_id else None)
+        or (f"temp_formula:{temp_fp_id}" if temp_fp_id else row.get("catalog_key"))
+    )
+
+    result_bundle: dict[str, Any] = {}
+    result_ready = False
+    result_stage = None
+    if is_formal_hit and formal_formula_id:
+        fid = int(formal_formula_id)
+        if enabled():
+            result_bundle = published([fid]).get(fid) or {}
+        if not result_bundle.get("portrait"):
+            portrait = load_product_portraits([fid]).get(fid)
+            if portrait:
+                result_bundle = {
+                    "result_id": portrait.get("result_id") or f"formal:{fid}",
+                    "result_stage": "official",
+                    "portrait": portrait,
+                    "nutrition": load_nutrition([fid]).get(fid) or {},
+                    "risks": load_risks([fid]).get(fid) or [],
+                    "quality_flags": portrait.get("quality_flags") or [],
+                    "updating": False,
+                    "invalidated": False,
+                }
+        result_ready = bool(result_bundle.get("portrait")) and not result_bundle.get("invalidated")
+        result_stage = result_bundle.get("result_stage") or ("official" if result_ready else None)
+    elif temp_rec and isinstance(temp_rec.get("calculation_result"), dict):
+        result_bundle = dict(temp_rec["calculation_result"])
+        result_ready = bool(result_bundle.get("portrait")) and not result_bundle.get("invalidated")
+        result_stage = result_bundle.get("result_stage") or ("temporary" if result_ready else None)
+
+    guarantee_json = json.dumps(ocr_output.get("guarantee") or {}, ensure_ascii=False)
+    source_id = ocr_output.get("source_id") or row.get("source_id")
+    with _connect() as conn:
+        with conn.cursor() as cursor:
+            if not ocr_output.get("guarantee") and source_id:
+                cursor.execute(
+                    """SELECT metric_name,operator_symbol,metric_value,metric_unit,basis
+                    FROM product_guarantee WHERE source_id=%s ORDER BY id""",
+                    (source_id,),
+                )
+                guarantee = {}
+                for nutrient in cursor.fetchall():
+                    if not nutrient.get("metric_name") or nutrient.get("metric_value") is None:
+                        continue
+                    operator = {">=": "≥", "<=": "≤"}.get(
+                        nutrient.get("operator_symbol"), nutrient.get("operator_symbol") or ""
+                    )
+                    basis = f"（{nutrient['basis']}）" if nutrient.get("basis") else ""
+                    guarantee[nutrient["metric_name"]] = (
+                        f"{operator}{nutrient['metric_value']}{nutrient.get('metric_unit') or ''}{basis}"
+                    )
+                guarantee_json = json.dumps(guarantee, ensure_ascii=False)
+
+            values = {
+                "recognition_status": recognition_status,
+                "source_id": ocr_output.get("source_id") or row.get("source_id"),
+                "parsed_row_id": ocr_output.get("parsed_row_id") or row.get("parsed_row_id"),
+                "claimed_brand": display_brand or row.get("claimed_brand") or "",
+                "claimed_product_name": display_product or row.get("claimed_product_name") or "",
+                "recognized_brand": (display_brand if is_formal_hit else ocr_brand) or row.get("recognized_brand"),
+                "recognized_product_name": (display_product if is_formal_hit else ocr_product) or row.get("recognized_product_name"),
+                "ingredient_composition": ocr_output.get("ingredient_composition") or row.get("ingredient_composition"),
+                "guarantee_json": guarantee_json,
+                "recognition_result_json": json.dumps(ocr_output, ensure_ascii=False, default=str),
+                "standard_product_id": formal_product_id if is_formal_hit else None,
+                "formula_id": formal_formula_id if is_formal_hit else None,
+                "catalog_key": catalog_key,
+                "review_status": "approved" if (is_formal_hit and result_ready) else row.get("review_status"),
+                "publish_status": "published" if (is_formal_hit and result_ready) else row.get("publish_status"),
+            }
+            if persist:
+                cursor.execute(
+                    f"""UPDATE {TABLE_NAME} SET recognition_status=%s,
+                    source_id=COALESCE(%s,source_id),parsed_row_id=COALESCE(%s,parsed_row_id),
+                    claimed_brand=CASE WHEN %s<>'' THEN %s ELSE claimed_brand END,
+                    claimed_product_name=CASE WHEN %s<>'' THEN %s ELSE claimed_product_name END,
+                    recognized_brand=COALESCE(%s,recognized_brand),
+                    recognized_product_name=COALESCE(%s,recognized_product_name),
+                    ingredient_composition=COALESCE(%s,ingredient_composition),
+                    guarantee_json=%s,recognition_result_json=%s,
+                    standard_product_id=COALESCE(%s,standard_product_id),
+                    formula_id=COALESCE(%s,formula_id),
+                    catalog_key=COALESCE(%s,catalog_key),
+                    review_status=%s,publish_status=%s,updated_at=%s
+                    WHERE id=%s""",
+                    (
+                        values["recognition_status"],
+                        values["source_id"], values["parsed_row_id"],
+                        values["claimed_brand"], values["claimed_brand"],
+                        values["claimed_product_name"], values["claimed_product_name"],
+                        values["recognized_brand"], values["recognized_product_name"],
+                        values["ingredient_composition"], values["guarantee_json"],
+                        values["recognition_result_json"], values["standard_product_id"],
+                        values["formula_id"], values["catalog_key"],
+                        values["review_status"], values["publish_status"], _now(), row["id"],
+                    ),
+                )
+        if persist:
+            conn.commit()
+
+    failure_node = _failure_node(task, recognition_status)
+    message = {
+        "failed": "本次处理暂时未能完成，请稍后重试。已上传的照片会保留。",
+        "need_review": "未能识别清晰完整的配料表，请重新拍摄包装背面的配料表近照。",
+        "cancelled": "已撤销此次投稿。",
+    }.get(task.get("task_status"), "")
+    ing_summary = result_bundle.get("ingredient_summary") or {}
+    return {
+        **row,
+        **values,
+        "processing_status": task.get("task_status"),
+        "processing_stage": _customer_processing_stage(task.get("task_status"), task.get("nodes", [])),
+        "processing_message": message,
+        "failure_node": failure_node,
+        "result_available": result_ready,
+        "result_id": result_bundle.get("result_id"),
+        "result_stage": result_stage,
+        "result_updating": False,
+        "calculation_result": result_bundle,
+        "product_source_type": "formal_matched" if is_formal_hit else ("temporary" if is_temporary else "pending"),
+        "is_temporary": is_temporary,
+        "temp_formula_id": temp_formula_id,
+        "temp_fingerprint_id": temp_fp_id,
+        "display_brand": display_brand or DEFAULT_TEMP_NAME,
+        "display_product_name": display_product or DEFAULT_TEMP_NAME,
+        "reused_calculation": bool((temp_rec or {}).get("reused_calculation") or temp_out.get("reused_calculation")),
+        "matched_standard_count": int(ing_summary.get("matched_standard") or temp_out.get("matched_standard_count") or 0),
+        "virtual_ingredient_count": int(ing_summary.get("virtual") or temp_out.get("virtual_ingredient_count") or 0),
+        "virtual_ingredients": (temp_rec or {}).get("virtual_ingredients") or [],
+    }
+
+
 def _serialize(row: dict[str, Any], images: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     from services.submission_notifications import public_config
     feedback = _recognition_feedback(row)
@@ -453,6 +643,16 @@ def _serialize(row: dict[str, Any], images: list[dict[str, Any]] | None = None) 
         "result_available": bool(row.get("result_available")),
         "result_id": row.get('result_id'), "result_stage": row.get('result_stage'),
         "result_updating": bool(row.get('result_updating')), "calculation_result": row.get('calculation_result') or {},
+        "product_source_type": row.get("product_source_type") or ("formal_matched" if row.get("publish_status") == "published" else "legacy"),
+        "is_temporary": bool(row.get("is_temporary")),
+        "temp_formula_id": row.get("temp_formula_id"),
+        "temp_fingerprint_id": row.get("temp_fingerprint_id") or "",
+        "display_brand": row.get("display_brand") or row.get("recognized_brand") or row.get("claimed_brand") or "",
+        "display_product_name": row.get("display_product_name") or row.get("recognized_product_name") or row.get("claimed_product_name") or "",
+        "reused_calculation": bool(row.get("reused_calculation")),
+        "matched_standard_count": int(row.get("matched_standard_count") or 0),
+        "virtual_ingredient_count": int(row.get("virtual_ingredient_count") or 0),
+        "virtual_ingredients": row.get("virtual_ingredients") or [],
         "result_notification": public_config(),
         "created_at": str(row.get("created_at") or ""),
         "updated_at": str(row.get("updated_at") or ""),
@@ -468,16 +668,12 @@ def _serialize(row: dict[str, Any], images: list[dict[str, Any]] | None = None) 
     return item
 
 
-def create_food_submission(*, user_id: Any, brand_name: Any, product_name: Any,
-                           remark: Any, image_files: list[FileStorage]) -> dict[str, Any]:
+def create_food_submission(*, user_id: Any, brand_name: Any = "", product_name: Any = "",
+                           remark: Any = "", image_files: list[FileStorage]) -> dict[str, Any]:
     user_id = _clean(user_id, 128)
     brand_name, product_name = _clean(brand_name, 255), _clean(product_name, 512)
     if not user_id:
         raise ValueError("user_id 不能为空")
-    if not brand_name:
-        raise ValueError("请填写品牌名")
-    if not product_name:
-        raise ValueError("请填写产品名")
     image_files = [item for item in image_files if item and item.filename]
     if not 1 <= len(image_files) <= 3:
         raise ValueError("请上传 1～3 张产品图片")
@@ -491,6 +687,7 @@ def create_food_submission(*, user_id: Any, brand_name: Any, product_name: Any,
 
     init_food_submission_tables()
     submission_id, now = uuid.uuid4().hex, _now()
+    upload_stem = product_name or brand_name or "temp_food"
     saved_paths: list[Path] = []
     committed = False
     pipeline_task = None
@@ -501,17 +698,18 @@ def create_food_submission(*, user_id: Any, brand_name: Any, product_name: Any,
         })
         uploaded = []
         for index, image_file in enumerate(image_files, 1):
-            path = _save_upload(image_file, product_name=product_name, index=index)
+            path = _save_upload(image_file, product_name=upload_stem, index=index)
             saved_paths.append(path)
             uploaded.append(task_store.add_uploaded_image(
-                cat_task["id"], product_name=product_name,
+                cat_task["id"], product_name=product_name or "临时商品",
                 original_filename=image_file.filename, storage_path=path,
                 content_type="image/jpeg", file_size=path.stat().st_size,
             ))
-        evidence = _build_evidence(saved_paths, product_name=product_name)
+        evidence = _build_evidence(saved_paths, product_name=upload_stem)
         saved_paths.append(evidence)
         payload = {
             "awaiting_submission_commit": True,
+            "temp_product_flow": True,
             "source": "miniprogram_food_submission", "submission_id": submission_id,
             "submitted_by_user_id": user_id, "cat_food_task_id": cat_task["id"],
             "image_id": uploaded[0]["id"], "image_ids": [item["id"] for item in uploaded],
@@ -520,7 +718,7 @@ def create_food_submission(*, user_id: Any, brand_name: Any, product_name: Any,
             "content_type": "image/jpeg", "file_size": evidence.stat().st_size,
             "sha256": task_store.file_sha256(evidence),
         }
-        pipeline_task = create_orchestrator_task("catfood_image_analysis", payload)
+        pipeline_task = create_orchestrator_task("catfood_temp_analysis", payload)
         apply_node_result(pipeline_task["id"], "upload_check", call_status="success", output=payload)
         with _connect() as conn:
             with conn.cursor() as cursor:
@@ -592,9 +790,16 @@ def get_food_submission_status(user_id: Any, submission_id: Any) -> dict[str, An
     with _connect(autocommit=True) as conn:
         with conn.cursor() as cursor:
             cursor.execute(f"""SELECT s.id,s.status,s.review_status,s.publish_status,s.recognition_status,
-                s.updated_at,s.orchestrator_task_id,t.task_status,t.updated_at AS task_updated_at
+                s.updated_at,s.orchestrator_task_id,t.task_type,t.task_status,t.updated_at AS task_updated_at,
+                utp.source_type AS temp_source_type,utp.temp_fingerprint_id,utp.temp_formula_id,
+                utp.formal_formula_id AS temp_formal_formula_id,
+                utp.display_brand_name AS temp_display_brand,
+                utp.display_product_name AS temp_display_product,
+                tcr.id AS temp_calc_id,tcr.status AS temp_calc_status
                 {columns} FROM {TABLE_NAME} s
                 LEFT JOIN pipeline_task t ON t.id=BINARY s.orchestrator_task_id
+                LEFT JOIN miniprogram_user_temp_product utp ON utp.submission_id=s.id AND utp.status='active'
+                LEFT JOIN temp_formula_calculation_result tcr ON tcr.temp_formula_id=utp.temp_formula_id
                 {joins} WHERE s.id=%s AND s.user_id=%s LIMIT 1""",
                 (_clean(submission_id, 32), _clean(user_id, 128)))
             row = cursor.fetchone()
@@ -610,6 +815,38 @@ def get_food_submission_status(user_id: Any, submission_id: Any) -> dict[str, An
     task_status = ('cancelled' if cancelled else row.get('task_status') or
                    ('failed' if row.get('orchestrator_task_id') or row['recognition_status'] == 'failed' else
                     'done' if row['recognition_status'] == 'success' else 'created'))
+    if row.get('task_type') == 'catfood_temp_analysis':
+        temp_source = row.get('temp_source_type')
+        is_formal_hit = temp_source == 'formal_matched' and bool(row.get('temp_formal_formula_id'))
+        is_temp_ready = temp_source == 'temporary' and row.get('temp_calc_status') == 'ready'
+        result_ready = not cancelled and not rejected and task_status == 'done' and (is_formal_hit or is_temp_ready)
+        is_processing = not cancelled and not rejected and task_status in {'created', 'processing'}
+        needs_refresh = not cancelled and not rejected and (is_processing or task_status == 'need_review')
+        stage = _customer_processing_stage(task_status, nodes)
+        return {
+            'ok': True,
+            'item': {
+                'id': row['id'],
+                'revision': digest([row, nodes]),
+                'processing_status': task_status,
+                'processing_stage': stage,
+                'result_available': result_ready,
+                'result_id': (
+                    f"temp:{row['temp_calc_id']}"
+                    if result_ready and is_temp_ready and row.get('temp_calc_id')
+                    else (f"formal:{row['temp_formal_formula_id']}" if result_ready and is_formal_hit else None)
+                ),
+                'result_stage': ('official' if is_formal_hit else 'temporary') if result_ready else None,
+                'result_updating': False,
+                'is_processing': is_processing,
+                'needs_refresh': needs_refresh,
+                'is_temporary': bool(temp_source == 'temporary'),
+                'product_source_type': temp_source or 'pending',
+                'temp_fingerprint_id': row.get('temp_fingerprint_id') or '',
+                'display_brand': row.get('temp_display_brand') or '',
+                'display_product_name': row.get('temp_display_product') or '',
+            },
+        }
     result_ready = (bool(row.get('has_result')) and not row.get('invalidated') if versioned else
                     task_status == 'done' and row['recognition_status'] == 'success')
     result_ready = result_ready and not cancelled and not rejected
@@ -645,6 +882,29 @@ def get_submission_image(user_id: Any, submission_id: Any, image_id: Any) -> dic
     if not path.is_file():
         raise LookupError("食品图片不存在")
     return {"storage_path": path, "content_type": image.get("content_type") or "image/jpeg", "sha256": image.get("sha256")}
+
+
+def update_food_submission_names(user_id: Any, submission_id: Any, payload: dict[str, Any]) -> dict[str, Any]:
+    """Allow the user to fill, modify, or skip brand/product names on a submission."""
+    from services.temp_product_service import update_user_temp_product_names
+
+    payload = payload if isinstance(payload, dict) else {}
+    brand_supplied = "brand_name" in payload or "brand" in payload
+    product_supplied = "product_name" in payload or "product" in payload
+    brand_val = payload.get("brand_name") if "brand_name" in payload else payload.get("brand")
+    product_val = payload.get("product_name") if "product_name" in payload else payload.get("product")
+    skip = bool(payload.get("skip"))
+
+    update_user_temp_product_names(
+        user_id,
+        submission_id,
+        brand_name=brand_val,
+        product_name=product_val,
+        brand_supplied=brand_supplied,
+        product_supplied=product_supplied,
+        skip=skip,
+    )
+    return get_food_submission(user_id, submission_id)
 
 
 def cancel_food_submission(user_id: Any, submission_id: Any) -> dict[str, Any]:

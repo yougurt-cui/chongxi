@@ -33,7 +33,7 @@ def _candidates(limit):
     with jobs._connect() as conn:
         with conn.cursor() as cur:
             cur.execute("""SELECT t.id FROM pipeline_task t
-                WHERE t.task_type='catfood_image_analysis'
+                WHERE t.task_type IN ('catfood_image_analysis','catfood_temp_analysis')
                   AND t.task_status IN ('created','processing','waiting_input')
                   AND COALESCE(JSON_EXTRACT(t.payload_json,'$.awaiting_submission_commit'),false)=false
                   AND EXISTS (SELECT 1 FROM pipeline_task_node n WHERE n.task_id=t.id

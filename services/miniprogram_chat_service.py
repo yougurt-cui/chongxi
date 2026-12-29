@@ -1333,8 +1333,13 @@ def _handle_context_message(user_id, conversation, message, state, source_messag
         state['slots']['_food_scenario'] = build_scenario(state['slots'])
     submission = context.get("food_submission")
     if submission and submission.get('result_available') and (submission.get('calculation_result') or {}).get('portrait'):
-        from services.formula_calculation_service import submission_reply
-        reply = submission_reply(submission, (context.get('current_food') or {}).get('formula_id') if compare_current else None)
+        current_fid = (context.get('current_food') or {}).get('formula_id') if compare_current else None
+        if submission.get("is_temporary") or submission.get("product_source_type") == "temporary":
+            from services.temp_product_service import build_temp_submission_reply
+            reply = build_temp_submission_reply(submission, current_fid)
+        else:
+            from services.formula_calculation_service import submission_reply
+            reply = submission_reply(submission, current_fid)
         from services.guardian_report_service import attach_report
         bundle = submission['calculation_result']
         _remember_uploaded_analysis(user_id, conversation, state, context, submission, bundle['portrait'])

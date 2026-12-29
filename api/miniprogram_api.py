@@ -36,7 +36,9 @@ from services.miniprogram_food_submission_service import (
     get_food_submission_status,
     get_submission_image,
     list_food_submissions,
+    update_food_submission_names,
 )
+from services.temp_product_service import list_user_temp_products
 from services.miniprogram_diet_history_service import list_diet_history, add_diet_history, delete_diet_history
 from services import miniprogram_reminder_service as reminders
 from services import miniprogram_daily_record_service as daily_records
@@ -998,6 +1000,40 @@ def get_food_submission_image_endpoint(submission_id: str, image_id: str):
         return _auth_error_response(exc)
     except LookupError as exc:
         return jsonify({"ok": False, "error": str(exc)}), 404
+    except Exception as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 500
+
+
+@miniprogram_api.patch("/food-submissions/<submission_id>")
+def update_food_submission_names_endpoint(submission_id: str):
+    """Fill, modify, or skip brand/product names (Requirement 74)."""
+    try:
+        payload = request.get_json(silent=True) or {}
+        return jsonify(update_food_submission_names(
+            _user_id_from_request(required=True), submission_id, payload,
+        )), 200
+    except PermissionError as exc:
+        return _auth_error_response(exc)
+    except LookupError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 404
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    except Exception as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 500
+
+
+@miniprogram_api.get("/temp-products")
+def list_temp_products_endpoint():
+    """List the current user's temporary & matched product records (Requirement 74)."""
+    try:
+        return jsonify(list_user_temp_products(
+            _user_id_from_request(required=True),
+            limit=request.args.get("limit") or 50,
+        )), 200
+    except PermissionError as exc:
+        return _auth_error_response(exc)
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
     except Exception as exc:
         return jsonify({"ok": False, "error": str(exc)}), 500
 

@@ -7,6 +7,7 @@
 
 | 需求号 | 模块 | 文档 | 涉及接口 | 状态 |
 | --- | --- | --- | --- | --- |
+| 需求 74 | 临时商品库隔离处理流程、虚拟原料粗匹配与统一对比 | [req74-temp-product-pipeline.md](./req74-temp-product-pipeline.md) | `POST /api/miniprogram/food-submissions`（品牌/产品改选填）<br>`PATCH /api/miniprogram/food-submissions/<submission_id>`<br>`GET /api/miniprogram/food-submissions/<submission_id>/status`<br>`GET /api/miniprogram/temp-products`<br>`POST /api/cat-food-compare/compare`（支持临时商品 vs 正式商品） | 已上线 |
 | 管家质检监控 | 宠物管家回答旁路打分与后台质检监控 | [guardian-answer-eval.md](./guardian-answer-eval.md) | `GET /api/admin/guardian-evals/conversations`<br>`GET /api/admin/guardian-evals/conversations/<id>`<br>`POST /api/admin/guardian-evals/conversations/<id>/evaluate`<br>`POST /api/admin/guardian-evals/run`<br>后台页：`/pipeline-review.html#guardian-eval` | 已上线 |
 | 需求 73 | 商家招商合作信息提交与运营后台查看 | [req73-merchant-cooperation-leads.md](./req73-merchant-cooperation-leads.md) | `POST /api/merchant-leads`<br>`GET /api/admin/merchant-leads`<br>`PATCH /api/admin/merchant-leads/<lead_id>`<br>后台页：`/pipeline-review.html#merchant-lead` | 已上线 |
 | 需求 72 | 宠物拜年九宫格表情包 & 宠物绝育证书 | [req72-spring-emoji-and-neuter-certificate.md](./req72-spring-emoji-and-neuter-certificate.md) | `POST /api/miniprogram/image-generations`（新增 `style=pet-new-year`）<br>`GET /api/miniprogram/pet-certificates/types`<br>`POST /api/miniprogram/pet-certificates`<br>`GET /api/miniprogram/pet-certificates`<br>`GET /api/miniprogram/pet-certificates/<cert_id>` | 已上线 |

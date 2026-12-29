@@ -55,6 +55,7 @@ try:
     from .api.pet_knowledge_api import pet_knowledge_api
     from .api.knowledge_second_stage_api import knowledge_second_stage_api
     from .api.community_overview_api import community_overview_api
+    from .api.temp_product_api import temp_product_api
 except ImportError:
     from api.consumer_api import consumer_api
     from api.business_api import business_api
@@ -86,6 +87,7 @@ except ImportError:
     from api.pet_knowledge_api import pet_knowledge_api
     from api.knowledge_second_stage_api import knowledge_second_stage_api
     from api.community_overview_api import community_overview_api
+    from api.temp_product_api import temp_product_api
 
 from services import cat_food_task_service as task_store
 
@@ -558,6 +560,70 @@ def _load_compare_app():
     return compare_app
 
 
+def _resolve_compare_side_context(
+    compare_app,
+    *,
+    query: str,
+    formula_id: str,
+    source_id: str,
+    product_key: str,
+    temp_fingerprint_id: str,
+    temp_formula_id: str,
+    submission_id: str,
+    catalog_key: str,
+    user_id: str,
+) -> dict:
+    from services.temp_product_service import (
+        TEMP_CATALOG_PREFIX,
+        build_compare_product_context_for_temp,
+        load_temp_product_for_compare,
+    )
+
+    is_temp_ref = bool(
+        temp_fingerprint_id
+        or temp_formula_id
+        or submission_id
+        or catalog_key.startswith(TEMP_CATALOG_PREFIX)
+        or query.startswith(TEMP_CATALOG_PREFIX)
+    )
+    if is_temp_ref:
+        loaded = load_temp_product_for_compare(
+            temp_fingerprint_id=temp_fingerprint_id or None,
+            temp_formula_id=temp_formula_id or None,
+            submission_id=submission_id or None,
+            catalog_key=catalog_key or (query if query.startswith(TEMP_CATALOG_PREFIX) else None),
+            user_id=user_id or None,
+        )
+        if not loaded:
+            raise ValueError("未找到可用的临时商品计算结果，请确认配料表已完成分析。")
+        if loaded.get("source_type") == "formal_matched" and loaded.get("formal_formula_id"):
+            formal_ctx = compare_app.build_product_context(
+                query or loaded.get("display_product_name") or "",
+                formula_id=str(loaded["formal_formula_id"]),
+            )
+            formal_ctx["is_temporary"] = False
+            return formal_ctx
+        return build_compare_product_context_for_temp(
+            loaded,
+            compare_app,
+            query_name=query or loaded["catalog_key"],
+        )
+
+    if catalog_key.startswith("formula:") and not formula_id:
+        formula_id = catalog_key.split(":", 1)[1].strip()
+    elif query.startswith("formula:") and not formula_id:
+        formula_id = query.split(":", 1)[1].strip()
+
+    ctx = compare_app.build_product_context(
+        query,
+        formula_id=formula_id or None,
+        source_id=source_id or None,
+        product_key=product_key or None,
+    )
+    ctx["is_temporary"] = False
+    return ctx
+
+
 def _build_cat_food_compare_response(payload: dict) -> dict:
     current_query = str(payload.get("current_food") or "").strip()
     target_query = str(payload.get("target_food") or "").strip()
@@ -567,32 +633,60 @@ def _build_cat_food_compare_response(payload: dict) -> dict:
     target_formula_id = str(payload.get("target_formula_id") or "").strip()
     current_product_key = str(payload.get("current_product_key") or "").strip()
     target_product_key = str(payload.get("target_product_key") or "").strip()
+    current_temp_fp = str(payload.get("current_temp_fingerprint_id") or "").strip()
+    target_temp_fp = str(payload.get("target_temp_fingerprint_id") or "").strip()
+    current_temp_fid = str(payload.get("current_temp_formula_id") or "").strip()
+    target_temp_fid = str(payload.get("target_temp_formula_id") or "").strip()
+    current_submission_id = str(payload.get("current_submission_id") or "").strip()
+    target_submission_id = str(payload.get("target_submission_id") or "").strip()
+    current_catalog_key = str(payload.get("current_catalog_key") or "").strip()
+    target_catalog_key = str(payload.get("target_catalog_key") or "").strip()
+    user_id = str(payload.get("user_id") or "").strip()
     current_display_brand = str(payload.get("current_display_brand") or "").strip()
     current_display_name = str(payload.get("current_display_name") or "").strip()
     target_display_brand = str(payload.get("target_display_brand") or "").strip()
     target_display_name = str(payload.get("target_display_name") or "").strip()
-    if not current_query or not target_query:
+
+    has_current = any((current_query, current_formula_id, current_source_id, current_product_key, current_temp_fp, current_temp_fid, current_submission_id, current_catalog_key))
+    has_target = any((target_query, target_formula_id, target_source_id, target_product_key, target_temp_fp, target_temp_fid, target_submission_id, target_catalog_key))
+    if not has_current or not has_target:
         raise ValueError("请选择当前粮和对比粮。")
     if (
         current_query == target_query
         and current_formula_id == target_formula_id
         and current_source_id == target_source_id
         and current_product_key == target_product_key
+        and current_temp_fp == target_temp_fp
+        and current_temp_fid == target_temp_fid
+        and current_submission_id == target_submission_id
+        and current_catalog_key == target_catalog_key
     ):
         raise ValueError("当前粮和对比粮不能相同。")
 
     compare_app = _load_compare_app()
-    current_product = compare_app.build_product_context(
-        current_query,
-        formula_id=current_formula_id or None,
-        source_id=current_source_id or None,
-        product_key=current_product_key or None,
+    current_product = _resolve_compare_side_context(
+        compare_app,
+        query=current_query,
+        formula_id=current_formula_id,
+        source_id=current_source_id,
+        product_key=current_product_key,
+        temp_fingerprint_id=current_temp_fp,
+        temp_formula_id=current_temp_fid,
+        submission_id=current_submission_id,
+        catalog_key=current_catalog_key,
+        user_id=user_id,
     )
-    target_product = compare_app.build_product_context(
-        target_query,
-        formula_id=target_formula_id or None,
-        source_id=target_source_id or None,
-        product_key=target_product_key or None,
+    target_product = _resolve_compare_side_context(
+        compare_app,
+        query=target_query,
+        formula_id=target_formula_id,
+        source_id=target_source_id,
+        product_key=target_product_key,
+        temp_fingerprint_id=target_temp_fp,
+        temp_formula_id=target_temp_fid,
+        submission_id=target_submission_id,
+        catalog_key=target_catalog_key,
+        user_id=user_id,
     )
     if current_display_brand:
         current_product["brand_name"] = current_display_brand
@@ -624,8 +718,11 @@ def _build_cat_food_compare_response(payload: dict) -> dict:
     )
     return {
         "current_food": {
-            "query": current_query,
+            "query": current_query or current_product.get("query_name") or "",
             "formula_id": compare_app.make_json_safe(current_product.get("formula_id")),
+            "temp_fingerprint_id": current_product.get("temp_fingerprint_id") or "",
+            "catalog_key": current_product.get("catalog_key") or "",
+            "is_temporary": bool(current_product.get("is_temporary")),
             "source_id": compare_app.make_json_safe(current_product.get("source_id")),
             "product_key": current_product.get("product_key"),
             "name": current_product["name"],
@@ -636,8 +733,11 @@ def _build_cat_food_compare_response(payload: dict) -> dict:
             "baseline_profile": _baseline_records(current_product),
         },
         "target_food": {
-            "query": target_query,
+            "query": target_query or target_product.get("query_name") or "",
             "formula_id": compare_app.make_json_safe(target_product.get("formula_id")),
+            "temp_fingerprint_id": target_product.get("temp_fingerprint_id") or "",
+            "catalog_key": target_product.get("catalog_key") or "",
+            "is_temporary": bool(target_product.get("is_temporary")),
             "source_id": compare_app.make_json_safe(target_product.get("source_id")),
             "product_key": target_product.get("product_key"),
             "name": target_product["name"],
@@ -1931,6 +2031,7 @@ def create_app() -> Flask:
     flask_app.register_blueprint(pet_knowledge_api)
     flask_app.register_blueprint(knowledge_second_stage_api)
     flask_app.register_blueprint(community_overview_api)
+    flask_app.register_blueprint(temp_product_api)
 
     @flask_app.get("/health")
     def health() -> tuple[dict, int]:

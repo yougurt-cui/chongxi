@@ -286,6 +286,31 @@ PIPELINE_DEFINITIONS: dict[str, tuple[NodeDefinition, ...]] = {
             priority=60,
         ),
     ),
+    "catfood_temp_analysis": (
+        NodeDefinition(
+            node_code="upload_check",
+            node_name="上传内容检查",
+            callable_path="services.orchestrator_service.noop_node",
+            required_task_fields=("image_path",),
+            priority=10,
+        ),
+        NodeDefinition(
+            node_code="ocr_formula",
+            node_name="配料表 OCR 识别",
+            callable_path="services.orchestrator_service.noop_node",
+            api=ApiRoute(method="POST", url="/api/catfood/ingredients/ingest", timeout_seconds=300),
+            depends_on=("upload_check",),
+            priority=20,
+        ),
+        NodeDefinition(
+            node_code="temp_product_process",
+            node_name="临时商品库指纹匹配与统一计算",
+            callable_path="services.temp_product_service.run_temp_product_node",
+            api=ApiRoute(method="POST", url="/api/catfood/temp-products/process", timeout_seconds=180),
+            depends_on=("ocr_formula",),
+            priority=30,
+        ),
+    ),
     "catfood_ingredient_ingest": (
         NodeDefinition(
             node_code="ocr_import",
@@ -454,7 +479,7 @@ def _check_upload(output: dict[str, Any], task_payload: dict[str, Any]) -> Check
     )
 
 
-def _check_ocr_formula(output: dict[str, Any]) -> CheckResult:
+def _check_ocr_formula(output: dict[str, Any], *, allow_partial_nutrition: bool = False) -> CheckResult:
     ocr_text = str(output.get("ocr_text") or output.get("text") or "").strip()
     if not ocr_text:
         return CheckResult(False, NODE_FAILED, "ocr_text 为空")
@@ -463,7 +488,8 @@ def _check_ocr_formula(output: dict[str, Any]) -> CheckResult:
     has_structured_nutrition = isinstance(nutrition_values, dict) and any(_is_non_empty(value) for value in nutrition_values.values())
     keyword_hits = [keyword for keyword in OCR_KEYWORDS if keyword in ocr_text]
     has_ingredient_list = _has_ingredient_list_evidence(ocr_text)
-    if not keyword_hits and not has_ingredient_list and not has_structured_nutrition:
+    has_parsed_ingredients = bool(str(output.get("ingredient_composition") or "").strip())
+    if not keyword_hits and not has_ingredient_list and not has_structured_nutrition and not has_parsed_ingredients:
         return CheckResult(False, NODE_NEED_REVIEW, "OCR 初步文本未命中配料/营养关键词")
 
     # Leader dots in nutrition tables are formatting, not low-quality OCR.
@@ -483,7 +509,7 @@ def _check_ocr_formula(output: dict[str, Any]) -> CheckResult:
                 "has_structured_nutrition": has_structured_nutrition,
             },
         )
-    if effective_ratio < 0.7 and nutrition_count < 2 and not has_structured_nutrition:
+    if effective_ratio < 0.7 and nutrition_count < 2 and not has_structured_nutrition and not (allow_partial_nutrition and has_parsed_ingredients):
         return CheckResult(
             False,
             NODE_NEED_REVIEW,
@@ -506,15 +532,16 @@ def _check_ocr_formula(output: dict[str, Any]) -> CheckResult:
         )
 
     if nutrition_count < 2 and not has_structured_nutrition:
-        return CheckResult(
-            False,
-            NODE_NEED_REVIEW,
-            "营养数值识别不足",
-            {
-                "nutrition_pattern_count": nutrition_count,
-                "effective_ratio": round(effective_ratio, 4),
-            },
-        )
+        if not (allow_partial_nutrition and has_parsed_ingredients):
+            return CheckResult(
+                False,
+                NODE_NEED_REVIEW,
+                "营养数值识别不足",
+                {
+                    "nutrition_pattern_count": nutrition_count,
+                    "effective_ratio": round(effective_ratio, 4),
+                },
+            )
 
     return CheckResult(
         True,
@@ -1203,7 +1230,15 @@ def output_check(node_code: str, output: dict[str, Any], task_payload: dict[str,
     if node_code == "upload_check":
         return _check_upload(output, task_payload)
     if node_code == "ocr_formula":
-        return _check_ocr_formula(output)
+        return _check_ocr_formula(
+            output,
+            allow_partial_nutrition=bool(task_payload.get("temp_product_flow")),
+        )
+    if node_code == "temp_product_process":
+        if output.get("ok") and (output.get("formula_id") or output.get("temp_formula_id")):
+            stage = "命中正式配方指纹库" if output.get("matched_formal") else "临时商品库计算完成"
+            return CheckResult(True, NODE_SUCCESS, stage, {"source_type": output.get("source_type")})
+        return CheckResult(False, NODE_FAILED, str(output.get("error") or "临时商品处理未产出结果"))
     if node_code == "formula_precheck":
         status = str(output.get("precheck_status") or "").strip()
         if status in {"matched", "clear", "conflict", "pending"}:
@@ -1865,6 +1900,38 @@ def build_node_input(task: dict[str, Any], node_def: NodeDefinition) -> dict[str
     payload.update(node_def.payload_patch)
     payload.setdefault("orchestrator_task_id", task["id"])
     payload.setdefault("orchestrator_node_code", node_def.node_code)
+
+    if task["task_type"] == "catfood_temp_analysis":
+        if node_def.node_code == "ocr_formula":
+            image_path_value = payload.get("image_path")
+            image_path = Path(str(image_path_value)).expanduser() if image_path_value else None
+            return {
+                "orchestrator_task_id": task["id"],
+                "orchestrator_node_code": node_def.node_code,
+                "image_path": str(image_path) if image_path else None,
+                "image_dir": str(image_path.parent) if image_path else None,
+                "image_glob": image_path.name if image_path else None,
+                "image_id": payload.get("image_id"),
+                "product_name": payload.get("product_name") or "",
+                "original_filename": payload.get("original_filename"),
+                "sha256": payload.get("sha256"),
+                "incremental_only": True,
+                "reparse_current_upload": True,
+                "move_success_images": False,
+            }
+        if node_def.node_code == "temp_product_process":
+            ocr_output = _output_for(task, "ocr_formula")
+            return {
+                "orchestrator_task_id": task["id"],
+                "orchestrator_node_code": node_def.node_code,
+                "submission_id": payload.get("submission_id"),
+                "submitted_by_user_id": payload.get("submitted_by_user_id") or payload.get("user_id"),
+                "brand_name": payload.get("brand_name") or "",
+                "product_name": payload.get("product_name") or "",
+                "ocr_output": ocr_output,
+                "source_id": ocr_output.get("source_id"),
+                "parsed_row_id": ocr_output.get("parsed_row_id"),
+            }
 
     if task["task_type"] == "catfood_image_analysis":
         if node_def.node_code == "ocr_formula":
