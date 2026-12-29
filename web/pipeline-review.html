@@ -2085,8 +2085,9 @@
 
     function taskStage(item) {
       if (item.result_stage === "provisional") return "已有初算";
-      if (item.overall_status === "provisional_ready" || item.input_stage === "provisional") return "初算资料待核对";
+      if (item.result_stage === "official" && (item.overall_status === "provisional_ready" || item.input_stage === "provisional")) return "有正式结果记录 · 资料待核对";
       if (item.result_stage === "official") return "正式计算";
+      if (item.overall_status === "provisional_ready" || item.input_stage === "provisional") return "初算资料待核对";
       return "尚无初算信息";
     }
 

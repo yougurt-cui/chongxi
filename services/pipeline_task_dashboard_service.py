@@ -1,5 +1,6 @@
 """Task-centred view of the pipeline review queue."""
 from services import orchestrator_service as jobs
+from services.pipeline_recalculation_service import HUMAN_REVIEW_WAIT_REASONS, MAPPING_MISMATCH_PREFIX
 
 VIEWS = {'attention', 'processing', 'completed', 'cancelled'}
 
@@ -9,6 +10,10 @@ def classify_task(row):
     if row['task_status'] == 'cancelled':
         return 'cancelled'
     if row.get('mapping_mismatch') or row.get('blocker_code') or row['task_status'] in {'failed', 'need_review', 'waiting_input'}:
+        return 'attention'
+    waiting_reason = str(row.get('waiting_reason') or '').strip()
+    if row.get('queue_task_id') and (waiting_reason in HUMAN_REVIEW_WAIT_REASONS
+                                     or waiting_reason.startswith(MAPPING_MISMATCH_PREFIX)):
         return 'attention'
     if row.get('queue_task_id') or row['task_status'] in {'created', 'processing'}:
         return 'processing'

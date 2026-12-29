@@ -56,3 +56,26 @@ def test_dashboard_endpoint_requires_login_and_passes_view(monkeypatch):
     response = client.get('/api/orchestrator/task-dashboard?view=completed&page=2')
     assert response.status_code == 200
     assert calls == [('completed', 2)]
+
+
+@pytest.mark.parametrize('reason', [
+    '产品、配方或原料身份尚未全部确认',
+    '严格原料门禁尚未通过',
+    '原料科学属性尚未全部审核通过',
+    '等待确认配方身份',
+    '执行中断，需先核验已有结果后恢复任务',
+    '配方关联不一致：标准化配方 377，当前映射配方 304，请先核对身份',
+])
+def test_queued_tasks_waiting_for_human_review_require_attention(reason):
+    assert classify_task({'task_status': 'done', 'queue_task_id': 't', 'waiting_reason': reason}) == 'attention'
+
+
+@pytest.mark.parametrize('reason', [None, '', '当前流程仍在执行', '等待当前流程结束', '同一配方仍在计算',
+                                    '审核信息已更新，等待重新检查', '重算准备失败，稍后重试：临时错误'])
+def test_queued_tasks_waiting_for_background_work_stay_processing(reason):
+    assert classify_task({'task_status': 'done', 'queue_task_id': 't', 'waiting_reason': reason}) == 'processing'
+
+
+def test_cancelled_task_remains_cancelled_even_with_review_wait():
+    assert classify_task({'task_status': 'cancelled', 'queue_task_id': 't',
+                          'waiting_reason': '产品、配方或原料身份尚未全部确认'}) == 'cancelled'

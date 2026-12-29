@@ -13,6 +13,17 @@ log = logging.getLogger(__name__)
 RESTART_NODES = {"brand_standardize": 0, "formula_input_build": 1}
 STOPPED = {jobs.TASK_DONE, jobs.TASK_NEED_REVIEW, jobs.TASK_FAILED}
 
+WAIT_IDENTITY_REVIEW = '产品、配方或原料身份尚未全部确认'
+WAIT_INGREDIENT_REVIEW = '严格原料门禁尚未通过'
+WAIT_SCIENCE_REVIEW = '原料科学属性尚未全部审核通过'
+WAIT_FORMULA_REVIEW = '等待确认配方身份'
+WAIT_INTERRUPTED_REVIEW = '执行中断，需先核验已有结果后恢复任务'
+HUMAN_REVIEW_WAIT_REASONS = frozenset({
+    WAIT_IDENTITY_REVIEW, WAIT_INGREDIENT_REVIEW, WAIT_SCIENCE_REVIEW,
+    WAIT_FORMULA_REVIEW, WAIT_INTERRUPTED_REVIEW,
+})
+MAPPING_MISMATCH_PREFIX = '配方关联不一致：'
+
 
 def task_formula_id(task):
     outputs = task.get('outputs') or {}
@@ -107,9 +118,9 @@ def formal_gate(formula_id, *, refresh=False):
             row = cur.fetchone() or {}
             if (row.get('confirmation_status') != 'confirmed'
                     or row.get('result_stage') != 'official'):
-                return '产品、配方或原料身份尚未全部确认'
+                return WAIT_IDENTITY_REVIEW
             if row.get('overall_status') != 'ready_for_rebuild' or row.get('unmatched_ingredient_count') != 0:
-                return '严格原料门禁尚未通过'
+                return WAIT_INGREDIENT_REVIEW
             cur.execute("""SELECT COUNT(*) AS total,
                 SUM(CASE WHEN s.standard_ingredient_id IS NULL OR s.active<>1
                     OR p.science_status IS NULL OR p.science_status<>'active' THEN 1 ELSE 0 END) AS missing
@@ -119,7 +130,7 @@ def formal_gate(formula_id, *, refresh=False):
                 WHERE i.formula_id=%s AND COALESCE(i.is_ignored,0)=0""", (formula_id,))
             science = cur.fetchone()
             if not science['total'] or science['missing']:
-                return '原料科学属性尚未全部审核通过'
+                return WAIT_SCIENCE_REVIEW
     return None
 
 
@@ -159,7 +170,7 @@ def _dispatch(row):
             if not round_finished(task):
                 return '等待当前流程结束'
             if str(task.get('error_message') or '').startswith('执行中断'):
-                return '执行中断，需先核验已有结果后恢复任务'
+                return WAIT_INTERRUPTED_REVIEW
 
             # A review-blocked upload with no calculation yet must be allowed to
             # resume its FIRST provisional round, otherwise strict gating here
@@ -171,7 +182,7 @@ def _dispatch(row):
             standard_formula = jobs._coerce_int(((task.get('outputs') or {}).get('formula_standardize') or {}).get('formula_id'))
             if (row['node_code'] == 'formula_input_build' and standard_formula and formula_id
                     and standard_formula != formula_id):
-                return f'配方关联不一致：标准化配方 {standard_formula}，当前映射配方 {formula_id}，请先核对身份'
+                return f'{MAPPING_MISMATCH_PREFIX}标准化配方 {standard_formula}，当前映射配方 {formula_id}，请先核对身份'
             if formula_id and not acquire(f'formula-calculation:{formula_id}'):
                 return '同一配方仍在计算'
             # Brand approval clears the source's product/formula mapping. Let
@@ -181,7 +192,7 @@ def _dispatch(row):
             prepare_identity = row['node_code'] == 'brand_standardize' and not initial_resume
             if not initial_resume and not prepare_identity:
                 if not formula_id:
-                    return '等待确认配方身份'
+                    return WAIT_FORMULA_REVIEW
                 blocker = formal_gate(formula_id, refresh=True)
                 if blocker:
                     return blocker
