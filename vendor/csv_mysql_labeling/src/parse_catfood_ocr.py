@@ -42,7 +42,7 @@ END_SECTION_LABELS = [
     "88VIP", "顶部", "店铺", "客服", "加入购物车", "立即购买",
 ]
 INGREDIENT_TAIL_LABELS = [
-    "添加剂组成", "添加剂", "营养添加剂", "保证成分", "营养成分分析值",
+    "添加剂组成", "添加剂", "添加物", "营养添加剂", "保证成分", "营养成分分析值",
     "产品成分分析保证值", "产品成份分析保证值", "产品成分分析", "产品成份分析",
     "成分分析", "成份分析", "分析保证值", "营养保证",
     "营养成分保证值分析", "营养成分保证值", "营养成分分析", "营养成分表", "营养指标",
@@ -1233,22 +1233,26 @@ def parse_ocr_json_fields(ocr_json_text: str) -> Dict[str, Optional[str]]:
     if _looks_weak_product_name(product_name):
         product_name = _extract_product_name_from_packaging_lines(lines) or product_name
 
+    # Some packages label the ingredient block “产品配方”. Treat it as an
+    # ingredient heading only when it occupies its own line; keep OCR raw text.
+    ingredient_text = re.sub(r"(?m)^[ \t]*产品配方[ \t]*[:：]?[ \t]*$", "原料组成：", full_text)
+    ingredient_lines = [re.sub(r"^[ \t]*产品配方[ \t]*[:：]?[ \t]*$", "原料组成：", line) for line in lines]
     explicit_candidates: List[str] = []
     fallback_candidates: List[str] = []
-    c1 = _extract_block_from_full_text(full_text, INGREDIENT_LABELS)
+    c1 = _extract_block_from_full_text(ingredient_text, INGREDIENT_LABELS)
     if c1:
         explicit_candidates.append(c1)
-    c2 = _extract_multiline(lines, INGREDIENT_LABELS)
+    c2 = _extract_multiline(ingredient_lines, INGREDIENT_LABELS)
     if c2:
         explicit_candidates.append(c2)
     # 英文标签只做兜底，避免优先命中英文营销文案
-    c3 = _extract_block_from_full_text(full_text, INGREDIENT_LABELS_FALLBACK)
+    c3 = _extract_block_from_full_text(ingredient_text, INGREDIENT_LABELS_FALLBACK)
     if c3:
         fallback_candidates.append(c3)
-    c4 = _extract_multiline(lines, INGREDIENT_LABELS_FALLBACK)
+    c4 = _extract_multiline(ingredient_lines, INGREDIENT_LABELS_FALLBACK)
     if c4:
         fallback_candidates.append(c4)
-    c5 = _extract_implicit_ingredient_composition(lines)
+    c5 = _extract_implicit_ingredient_composition(ingredient_lines)
     if c5:
         fallback_candidates.append(c5)
 

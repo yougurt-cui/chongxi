@@ -466,9 +466,11 @@ def _check_ocr_formula(output: dict[str, Any]) -> CheckResult:
     if not keyword_hits and not has_ingredient_list and not has_structured_nutrition:
         return CheckResult(False, NODE_NEED_REVIEW, "OCR 初步文本未命中配料/营养关键词")
 
-    nutrition_count = _nutrition_match_count(ocr_text)
+    # Leader dots in nutrition tables are formatting, not low-quality OCR.
+    quality_text = re.sub(r"(?<!\d)[.．·…]{2,}\s*(?=\d)", "", ocr_text)
+    nutrition_count = _nutrition_match_count(quality_text)
 
-    effective_ratio = _effective_text_ratio(ocr_text)
+    effective_ratio = _effective_text_ratio(quality_text)
     if effective_ratio < 0.55:
         return CheckResult(
             False,
@@ -494,7 +496,7 @@ def _check_ocr_formula(output: dict[str, Any]) -> CheckResult:
             },
         )
 
-    repeat_ratio = _repeat_ngram_ratio(ocr_text)
+    repeat_ratio = _repeat_ngram_ratio(quality_text)
     if repeat_ratio > 0.35:
         return CheckResult(
             False,

@@ -155,6 +155,8 @@ def _normalize_search_text(text: Optional[str]) -> str:
     normalized = normalized.replace("\r", "\n")
     normalized = normalized.replace("0mega", "omega")
     normalized = normalized.replace("omeg9", "omega")
+    # Dotted table leaders are layout, not decimal points.
+    normalized = re.sub(r"(?<!\d)[.．·…]{2,}\s*(?=\d)", "", normalized)
     normalized = re.sub(r"\s+", "", normalized)
     return normalized
 
@@ -240,8 +242,10 @@ EXTRA_METRIC_ALIASES: Dict[str, Tuple[str, ...]] = {
     "粗蛋白": ("蛋白质", "粗蛋白(min)", "粗蛋白质", "crude protein(min)", "crudeprotein(min)"),
     "粗脂肪": ("原油和脂肪", "粗脂肪(min)", "crude fat(min)", "crudefat(min)"),
     "粗灰分": ("粗灰", "灰分", "粗灰分(max)", "灰分(参考)"),
-    "Omega-3脂肪酸": ("奥米加3脂肪酸", "omega3", "omega 3", "omega-3", "omega-3脂肪酸(min)", "ω-3 脂肪酸", "omega-3脂肪酸(至少)"),
-    "Omega-6脂肪酸": ("奥米加6脂肪酸", "omega6", "omega 6", "omega-6", "omega-6脂肪酸(min)", "ω-6 脂肪酸", "omega-6脂肪酸(至少)"),
+    "Omega-3脂肪酸": ("奥米加3脂肪酸", "omega3", "omega 3", "omega-3", "omega-3脂肪酸(min)", "ω-3 脂肪酸", "ω-3", "omega-3脂肪酸(至少)"),
+    "Omega-6脂肪酸": ("奥米加6脂肪酸", "omega6", "omega 6", "omega-6", "omega-6脂肪酸(min)", "ω-6 脂肪酸", "ω-6", "omega-6脂肪酸(至少)"),
+    "DHA": ("dha",),
+    "EPA": ("epa",),
     "水溶性氯化物(以Cl-计)": ("水溶性氯化物(min)", "水溶性氯化物(以 cl 计)", "水溶性氯化物(以cl计)", "水溶性氯化物(以cl-计)"),
     "镁": ("magnesium", "magnesium 镁"),
     "钠": ("sodium", "sodium(min) 钠", "sodium(min)", "sodium 钠"),
@@ -360,6 +364,12 @@ def _metric_aliases(metric_name: str) -> List[str]:
     for key, aliases in CORE_GUARANTEE_ALIASES.items():
         key_search = _normalize_search_text(key)
         if key in trimmed or (trimmed_search and key_search in trimmed_search):
+            for alias in aliases:
+                if alias not in seeds:
+                    seeds.append(alias)
+    # Evidence for normalized metrics may use a package spelling such as Ω-3.
+    for key, aliases in EXTRA_METRIC_ALIASES.items():
+        if trimmed_search == _normalize_search_text(key):
             for alias in aliases:
                 if alias not in seeds:
                     seeds.append(alias)
@@ -677,6 +687,29 @@ def _extract_guarantee_section_lines(ocr_text: Optional[str]) -> List[str]:
             start_idx = idx
             break
     if start_idx is None:
+        # A heading-less panel is accepted only when a short run of complete
+        # labelled rows contains at least two distinct core nutrition metrics.
+        core = {"粗蛋白", "粗脂肪", "粗纤维", "水分", "粗灰分"}
+        run: List[str] = []
+        found: set[str] = set()
+        aliases = [
+            _normalize_search_text(alias)
+            for name, variants in (*CORE_GUARANTEE_ALIASES.items(), *EXTRA_METRIC_ALIASES.items())
+            for alias in (name, *variants)
+        ]
+        for line in lines + [""]:
+            search = _normalize_search_text(line)
+            # Heading-less evidence must look like a table row, not a sentence
+            # mentioning a nutrition metric elsewhere in promotional copy.
+            pairs = (_extract_inline_guarantees_from_line(line)
+                     if search and any(search.startswith(alias) for alias in aliases) else [])
+            if pairs:
+                run.append(line)
+                found.update(name for name, _ in pairs if name in core)
+            else:
+                if len(found) >= 2:
+                    return run[:40]
+                run, found = [], set()
         return []
 
     section_lines: List[str] = []
