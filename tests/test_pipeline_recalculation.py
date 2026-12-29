@@ -175,3 +175,18 @@ def test_publication_invalidation_and_queue_record_commit_together():
     assert any('INSERT INTO pipeline_recalculation_request' in c.args[0] for c in cur.execute.call_args_list)
     conn.commit.assert_not_called()
     wake.assert_not_called()
+
+
+def test_mismatched_formula_mapping_is_parked_without_reset():
+    conn, cur = connection()
+    cur.fetchone.return_value = {'acquired': 1}
+    task = {'task_status': 'need_review', 'nodes': [], 'payload': {'formal_calculation': True},
+            'outputs': {'formula_standardize': {'formula_id': 377}}}
+    row = {'task_id': 't', 'generation': 1, 'node_code': 'formula_input_build'}
+    with patch.object(jobs, '_connect', return_value=conn), patch.object(jobs, 'get_task', return_value=task), \
+         patch.object(queue, 'target_formula_id', return_value=304), patch.object(queue, 'formal_gate') as gate, \
+         patch.object(jobs, '_reset_task_nodes') as reset:
+        reason = queue._dispatch(row)
+    assert '配方关联不一致' in reason and '377' in reason and '304' in reason
+    gate.assert_not_called()
+    reset.assert_not_called()

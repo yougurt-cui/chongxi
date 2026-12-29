@@ -168,6 +168,10 @@ def _dispatch(row):
                               and not task.get('payload', {}).get('formal_calculation')
                               and calc.task_run(task_id) is None)
             formula_id = target_formula_id(task)
+            standard_formula = jobs._coerce_int(((task.get('outputs') or {}).get('formula_standardize') or {}).get('formula_id'))
+            if (row['node_code'] == 'formula_input_build' and standard_formula and formula_id
+                    and standard_formula != formula_id):
+                return f'配方关联不一致：标准化配方 {standard_formula}，当前映射配方 {formula_id}，请先核对身份'
             if formula_id and not acquire(f'formula-calculation:{formula_id}'):
                 return '同一配方仍在计算'
             # Brand approval clears the source's product/formula mapping. Let

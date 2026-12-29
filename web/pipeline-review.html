@@ -187,6 +187,18 @@
     .verdict-map { font-weight: 700; color: #047857; }
     .verdict-map small { display: block; color: var(--muted); font-weight: 400; margin-top: 2px; }
     .table-wrap { overflow-x: auto; }
+    .task-dashboard-table { min-width: 950px; table-layout: fixed; }
+    .task-dashboard-table th:nth-child(1) { width: 23%; }
+    .task-dashboard-table th:nth-child(2) { width: 12%; }
+    .task-dashboard-table th:nth-child(3) { width: 12%; }
+    .task-dashboard-table th:nth-child(4) { width: 28%; }
+    .task-dashboard-table th:nth-child(5) { width: 15%; }
+    .task-dashboard-table th:nth-child(6) { width: 10%; }
+    .task-dashboard-table td { overflow-wrap: anywhere; }
+    .task-dashboard-table th:last-child, .task-dashboard-table td:last-child { position: sticky; right: 0; z-index: 1; background: #fff; box-shadow: -3px 0 6px rgba(24,39,75,.08); }
+    .task-dashboard-table th:last-child { background: var(--panel-soft); z-index: 2; }
+    .task-detail-node { padding: 12px; border: 1px solid var(--line); border-radius: 8px; margin: 8px 0; }
+    .task-detail-node .row-actions { min-width: 0; margin-top: 8px; }
     .node-table { table-layout: fixed; min-width: 1200px; }
     .node-table th:nth-child(1) { width: 15%; }
     .node-table th:nth-child(2) { width: 14%; }
@@ -892,38 +904,30 @@
 
     <section id="nodeSection" class="section">
       <section class="toolbar">
-        <div>
-          <div class="title">节点任务列表</div>
-          <div id="summary" class="muted">正在加载...</div>
-        </div>
-        <div class="row-actions">
-          <button id="nodeExceptionFilter" class="button secondary" type="button">异常待处理</button>
-          <button id="nodeCancelledFilter" class="button secondary" type="button">已作废</button>
-          <button id="nodeFormalizationFilter" class="button secondary" type="button">初算待转正式</button>
+        <div><div class="title">任务列表</div><div id="summary" class="muted">正在加载...</div></div>
+        <div class="row-actions" id="taskViewFilters">
+          <button class="button" type="button" data-view="attention">待我处理</button>
+          <button class="button secondary" type="button" data-view="processing">处理中</button>
+          <button class="button secondary" type="button" data-view="completed">已完成</button>
+          <button class="button secondary" type="button" data-view="cancelled">已作废</button>
           <button id="refresh" class="button secondary" type="button">刷新</button>
         </div>
       </section>
-
       <section class="card">
-        <div class="table-wrap">
-          <table class="node-table">
-            <thead>
-              <tr>
-                <th>任务</th>
-                <th>任务类型</th>
-                <th>节点</th>
-                <th>状态</th>
-                <th>失败原因</th>
-                <th>输入摘要</th>
-                <th>更新时间（北京时间）</th>
-                <th>操作</th>
-              </tr>
-            </thead>
-            <tbody id="reviewRows"></tbody>
-          </table>
-        </div>
-        <div id="empty" class="empty" style="display:none;">暂无需要处理的节点。</div>
+        <div class="table-wrap"><table class="task-dashboard-table">
+          <thead><tr><th>任务 / 产品</th><th>计算阶段</th><th>当前状态</th><th>下一步 / 等待原因</th><th>更新时间（北京时间）</th><th>操作</th></tr></thead>
+          <tbody id="reviewRows"></tbody>
+        </table></div>
+        <div id="empty" class="empty" style="display:none;"></div>
       </section>
+      <div class="toolbar" style="margin-top:12px;">
+        <span id="taskPageInfo" class="muted"></span>
+        <div class="row-actions"><button id="taskPrev" class="button secondary" type="button">上一页</button><button id="taskNext" class="button secondary" type="button">下一页</button></div>
+      </div>
+      <dialog id="taskDetailDialog" style="width:min(900px,calc(100% - 32px));max-height:85vh;overflow:auto;">
+        <div class="toolbar"><div><div class="title">任务详情</div><div id="taskDetailMeta" class="muted"></div></div><button id="taskDetailClose" class="button secondary" type="button">关闭</button></div>
+        <div id="taskDetailBody"></div>
+      </dialog>
     </section>
 
     <section id="identitySection" class="section" hidden>
@@ -1827,9 +1831,13 @@
     const identityEmptyEl = document.getElementById("identityEmpty");
     const identitySummaryEl = document.getElementById("identitySummary");
     const identityRefreshBtn = document.getElementById("identityRefresh");
-    const nodeExceptionFilter = document.getElementById("nodeExceptionFilter");
-    const nodeCancelledFilter = document.getElementById("nodeCancelledFilter");
-    const nodeFormalizationFilter = document.getElementById("nodeFormalizationFilter");
+    const taskViewFilters = document.getElementById("taskViewFilters");
+    const taskDetailDialog = document.getElementById("taskDetailDialog");
+    const taskDetailBody = document.getElementById("taskDetailBody");
+    const taskDetailMeta = document.getElementById("taskDetailMeta");
+    const taskPrev = document.getElementById("taskPrev");
+    const taskNext = document.getElementById("taskNext");
+    const taskPageInfo = document.getElementById("taskPageInfo");
     const brandIdentityTab = document.getElementById("brandIdentityTab");
     const productIdentityTab = document.getElementById("productIdentityTab");
     const formulaIdentityTab = document.getElementById("formulaIdentityTab");
@@ -1964,7 +1972,9 @@
     const ideaFormSubmitBtn = document.getElementById("ideaFormSubmit");
     let ideaCategories = [];
     let activeOcrItem = null;
-    let activeNodeView = "exceptions";
+    let activeNodeView = "attention";
+    let taskPage = 1;
+    let taskLoadSequence = 0;
     let activeTab = "node";
     let activeEnterpriseView = "companies";
     let activeIdentityTab = "brand";
@@ -2073,182 +2083,86 @@
       imageDialog.showModal();
     }
 
-    function renderItems(items) {
-      const cancelledView = activeNodeView === "cancelled";
-      summaryEl.textContent = cancelledView ? `${items.length} 个已作废任务` : `${items.length} 个待处理节点`;
-      emptyEl.textContent = cancelledView ? "暂无已作废任务。" : "暂无需要处理的节点。";
-      rowsEl.innerHTML = "";
+    function taskStage(item) {
+      if (item.result_stage === "provisional") return "已有初算";
+      if (item.overall_status === "provisional_ready" || item.input_stage === "provisional") return "初算资料待核对";
+      if (item.result_stage === "official") return "正式计算";
+      return "尚无初算信息";
+    }
+
+    function taskNextStep(item) {
+      if (item.mapping_mismatch) return `配方关联不一致：标准化配方 ${item.standard_formula_id}，当前映射配方 ${item.mapped_formula_id}；请先核对身份`;
+      if (item.blocker_code) return `${item.blocker_name || item.blocker_code}：${item.blocker_error || "需要人工核对"}`;
+      if (item.queued) return item.waiting_reason || "已登记重算，等待后台处理";
+      if (activeNodeView === "processing") return "后台正在处理，请查看任务详情了解进度";
+      if (activeNodeView === "completed") return "任务已完成，可查看节点结果";
+      if (activeNodeView === "cancelled") return "任务已作废";
+      if (taskStage(item) === "已有初算" || taskStage(item) === "初算资料待核对") return "请核对产品、配方和原料，确认后申请正式计算";
+      return item.task_error || "请查看任务详情并处理";
+    }
+
+    function renderDashboard(items, hasNext) {
+      const labels = {attention: "待我处理", processing: "处理中", completed: "已完成", cancelled: "已作废"};
+      summaryEl.textContent = `${labels[activeNodeView]} · 本页 ${items.length} 个任务`;
+      emptyEl.textContent = `暂无${labels[activeNodeView]}任务。`;
       emptyEl.style.display = items.length ? "none" : "block";
-      if (!items.length) {
-        return;
-      }
-      items.forEach((item) => {
-        const reviewCandidateId = item.output && item.output.review_candidate_id;
+      rowsEl.innerHTML = "";
+      taskPageInfo.textContent = `第 ${taskPage} 页`;
+      taskPrev.disabled = taskPage <= 1;
+      taskNext.disabled = !hasNext;
+      items.forEach(item => {
         const row = document.createElement("tr");
-        row.innerHTML = `
-          <td>
-            <div class="task-id">${item.task_id}</div>
-            <div class="muted" style="margin-top:4px;">${item.task_id.slice(0, 8)}</div>
-          </td>
-          <td><span class="chip">${item.task_type}</span></td>
-          <td>
-            <div style="font-weight:800;color:#102236;">${item.node_name}</div>
-            <div class="muted" style="margin-top:4px;">${item.node_code}</div>
-          </td>
-          <td><span class="status-badge">${cancelledView ? "已作废" : (item.node_status === "failed" ? "执行失败" : item.node_status)}</span></td>
-          <td class="reason-cell">${item.node_error_message || "需要人工确认"}</td>
-          <td class="payload-cell">${payloadSummary(item.task_payload, item.formula_id)}</td>
-          <td class="muted">${escapeHtml(formatPipelineBeijingTime(cancelledView ? item.task_updated_at : item.node_updated_at))}</td>
-          <td>
-            <div class="row-actions">
-              <button class="small-button secondary" data-action="output" type="button">查看输出</button>
-              ${uploadedImageIds(item.task_payload).length ? '<button class="small-button secondary" data-action="image" type="button">查看图片</button>' : ""}
-              ${!cancelledView && item.node_code === "product_standardize" && reviewCandidateId ? '<button class="small-button" data-action="product-review" type="button">审核产品候选</button>' : ""}
-              ${!cancelledView && item.node_code === "ocr_formula" && item.node_status !== "failed" ? '<button class="small-button" data-action="ocr" type="button">OCR 修改</button>' : ""}
-              ${cancelledView ? "" : '<button class="small-button secondary" data-action="reextract" type="button">重新抽取</button><button class="small-button danger" data-action="cancel" type="button">作废</button>'}
-            </div>
-          </td>
-        `;
-
-        row.querySelector('[data-action="output"]').addEventListener("click", () => {
-          outputDialogMeta.textContent = `${item.task_id.slice(0, 8)}｜${item.node_code}`;
-          outputJsonEl.textContent = safeJson(item.output);
-          outputDialog.showModal();
-        });
-
-        const imageButton = row.querySelector('[data-action="image"]');
-        if (imageButton) imageButton.addEventListener("click", () => showUploadedImages(item.task_payload || {}));
-
-        row.querySelector('[data-action="cancel"]')?.addEventListener("click", async () => {
-          if (!window.confirm("确认作废整个编排任务？")) return;
-          await runAction(async () => {
-            await api(`/api/orchestrator/tasks/${item.task_id}/cancel`, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ reason: "人工确认页面作废" }),
-            });
-            showToast("任务已作废");
-          });
-        });
-
-        const ocrButton = row.querySelector('[data-action="ocr"]');
-        if (ocrButton) {
-          ocrButton.addEventListener("click", () => {
-            activeOcrItem = item;
-            ocrDialogMeta.textContent = `${item.task_id.slice(0, 8)}｜${item.node_code}`;
-            ocrTextEl.value = textFromOutput(item.output);
-            ocrDialog.showModal();
-          });
-        }
-
-        const productReviewButton = row.querySelector('[data-action="product-review"]');
-        if (productReviewButton) {
-          productReviewButton.addEventListener("click", async () => {
-            focusedProductReview = {
-              productId: String(reviewCandidateId),
-              taskId: item.task_id,
-              nodeCode: item.node_code,
-            };
-            productStatusFilter.value = "needs_manual_review,pending";
-            productQualityFilter.value = "";
-            productBrandFilter.value = "";
-            switchTab("identity");
-            switchIdentityTab("product");
-            showToast(`已定位产品候选 ${reviewCandidateId}`);
-          });
-        }
-
-        row.querySelector('[data-action="reextract"]')?.addEventListener("click", async () => {
-          await runAction(async () => {
-            await api(`/api/orchestrator/tasks/${item.task_id}/nodes/${item.node_code}/reextract`, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ reason: "人工确认页面触发重新抽取" }),
-            });
-            const dispatchResult = await api("/api/orchestrator/dispatch-call-sync", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                limit: 1,
-                task_id: item.task_id,
-                node_codes: [item.node_code],
-              }),
-            });
-            showToast(dispatchResult.scanned ? "当前节点 API 已重新执行" : "节点已重置，当前节点暂不可执行");
-          });
-        });
-
+        row.innerHTML = `<td><strong>${escapeHtml(item.payload.brand_name || "")} ${escapeHtml(item.payload.product_name || "未标注产品")}</strong><div class="muted task-id">${escapeHtml(item.task_id)}</div><div class="muted">${escapeHtml(item.task_type)}</div></td>
+          <td>${escapeHtml(taskStage(item))}</td><td><span class="status-badge">${escapeHtml(labels[activeNodeView])}</span></td>
+          <td class="reason-cell">${escapeHtml(taskNextStep(item))}</td><td class="muted">${escapeHtml(formatPipelineBeijingTime(item.updated_at))}</td>
+          <td><button class="small-button" type="button">${activeNodeView === "attention" ? "处理任务" : "查看详情"}</button></td>`;
+        row.querySelector("button").addEventListener("click", () => openTaskDetail(item));
         rowsEl.appendChild(row);
       });
     }
 
-    function renderFormalizationItems(items) {
-      summaryEl.textContent = `${items.length} 个初算任务待转正式`;
-      rowsEl.innerHTML = "";
-      emptyEl.style.display = items.length ? "none" : "block";
-      emptyEl.textContent = "暂无初算待转正式任务。";
-      items.forEach((item) => {
-        const row = document.createElement("tr");
-        const coverage = `${(Number(item.coverage || 0) * 100).toFixed(1)}%`;
-        const identityPending = (item.quality_flags || []).includes("formula_unconfirmed");
-        const phaseText = item.recalculation_pending ? "等待正式重算"
-          : item.task_status === "done" ? "初算完成 · 待转正式" : "当前流程尚未完成";
-        const reviewText = item.recalculation_message || `${identityPending ? "产品/配方身份待确认；" : ""}${item.unmatched_count ? `原料待确认 ${item.unmatched_count} 项` : "原料已确认，正式计算前将再次检查门禁"}`;
-        row.innerHTML = `
-          <td><div class="task-id">${escapeHtml(item.task_id)}</div><div class="muted">formula_id：${escapeHtml(item.formula_id)}</div></td>
-          <td><span class="chip">catfood_image_analysis</span><div style="margin-top:7px;font-weight:800;">${escapeHtml(item.brand || "-")}｜${escapeHtml(item.product_name || "-")}</div></td>
-          <td><div style="font-weight:800;color:#102236;">${escapeHtml(item.node_name)}</div><div class="muted">ingredient_extract</div></td>
-          <td><span class="status-badge">${escapeHtml(phaseText)}</span><div class="muted" style="margin-top:6px;">标准化率 ${coverage}</div></td>
-          <td class="reason-cell">${escapeHtml(reviewText)}</td>
-          <td class="payload-cell">${(item.unmatched_names || []).map(escapeHtml).join("<br>") || "原料已全部确认"}</td>
-          <td class="muted">${escapeHtml(formatPipelineBeijingTime(item.node_updated_at))}</td>
-          <td><div class="row-actions">
-            <button class="small-button secondary" data-action="formal-image" type="button" ${uploadedImageIds(item.task_payload).length ? "" : "disabled title=\"没有上传图片\""}>查看用户上传图片</button>
-            <button class="small-button secondary" data-action="formal-product" type="button">确认产品</button>
-            <button class="small-button secondary" data-action="formal-formula" type="button">确认配方</button>
-            <button class="small-button secondary" data-action="formal-ingredients" type="button">审核原料</button>
-            <button class="small-button secondary" data-action="formal-reextract" type="button">重新抽取</button>
-            <button class="small-button" data-action="formal-run" type="button" ${item.can_formalize ? "" : "disabled"}>${item.recalculation_pending ? "已登记重算" : "申请正式重算"}</button>
-          </div></td>`;
-        row.querySelector('[data-action="formal-image"]').addEventListener("click", () => showUploadedImages(item.task_payload || {}));
-        const productButton = row.querySelector('[data-action="formal-product"]');
-        if (productButton) productButton.addEventListener("click", () => {
-          focusedProductReview = item.product_review_candidate_id
-            ? { productId: String(item.product_review_candidate_id), taskId: item.task_id, nodeCode: "product_standardize" }
-            : null;
-          productStatusFilter.value = "needs_manual_review,pending";
-          productQualityFilter.value = "";
-          productBrandFilter.value = item.product_review_candidate_id ? "" : (item.brand || "");
-          switchTab("identity"); switchIdentityTab("product");
+    async function openTaskDetail(item) {
+      taskDetailMeta.textContent = `${item.task_id} ｜ ${taskStage(item)}`;
+      taskDetailBody.textContent = "正在加载任务详情...";
+      taskDetailDialog.showModal();
+      try {
+        const data = await api(`/api/orchestrator/tasks/${encodeURIComponent(item.task_id)}`);
+        const task = data.task;
+        const cancelled = task.task_status === "cancelled";
+        taskDetailBody.innerHTML = `<p class="muted" style="line-height:1.7;">${escapeHtml(taskNextStep(item))}</p><div class="row-actions" id="taskDetailActions" style="margin:12px 0;min-width:0;"></div><div class="title">流程节点</div><div id="taskDetailNodes"></div>`;
+        const actions = taskDetailBody.querySelector("#taskDetailActions");
+        const addAction = (label, handler, secondary = true) => {
+          const button = document.createElement("button"); button.type = "button";
+          button.className = `small-button${secondary ? " secondary" : ""}`;
+          button.textContent = label; button.addEventListener("click", handler); actions.appendChild(button);
+        };
+        if (uploadedImageIds(task.payload || {}).length) addAction("查看图片", () => showUploadedImages(task.payload));
+        if (!cancelled) {
+          addAction("确认产品", () => { taskDetailDialog.close(); productStatusFilter.value = "needs_manual_review,pending"; productQualityFilter.value = ""; productBrandFilter.value = task.payload.brand_name || ""; switchTab("identity"); switchIdentityTab("product"); });
+          if (item.formula_id || item.mapped_formula_id) {
+            addAction("确认配方", () => { taskDetailDialog.close(); switchTab("identity"); switchIdentityTab("formula"); showToast(`请核对配方 ${item.mapped_formula_id || item.formula_id}`); });
+            addAction("审核原料", () => { taskDetailDialog.close(); ingredientFormulaFilter.value = String(item.mapped_formula_id || item.formula_id); switchTab("identity"); switchIdentityTab("ingredient"); });
+          }
+          if (item.formula_id && (taskStage(item) === "已有初算" || item.overall_status === "provisional_ready") && !item.queued && !item.blocker_code && !item.mapping_mismatch && task.task_status === "done") {
+            addAction("申请正式重算", async () => { taskDetailDialog.close(); await runAction(async () => { await api(`/api/orchestrator/tasks/${encodeURIComponent(item.task_id)}/formalize`, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({formula_id:item.formula_id})}); showToast("已登记正式重算，后台将检查审核条件"); }); }, false);
+          }
+          addAction("作废任务", async () => { if (!window.confirm("确认作废整个编排任务？")) return; taskDetailDialog.close(); await runAction(async () => { await api(`/api/orchestrator/tasks/${encodeURIComponent(item.task_id)}/cancel`, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({reason:"人工确认页面作废"})}); showToast("任务已作废"); }); });
+        }
+        const states = {pending:"等待",ready:"待执行",running:"执行中",success:"已完成",failed:"执行失败",blocked:"受阻",need_review:"待审核",waiting_result:"等待结果",skipped:"已跳过"};
+        const nodes = taskDetailBody.querySelector("#taskDetailNodes");
+        (task.nodes || []).forEach(node => {
+          const section = document.createElement("div"); section.className = "task-detail-node";
+          section.innerHTML = `<strong>${escapeHtml(node.node_name)}</strong> <span class="chip">${escapeHtml(states[node.node_status] || node.node_status)}</span><div class="muted">${escapeHtml(node.error_message || "")}</div><div class="row-actions"></div>`;
+          const buttons = section.querySelector(".row-actions");
+          function nodeButton(label, handler) { const b = document.createElement("button"); b.type="button"; b.className="small-button secondary"; b.textContent=label; b.addEventListener("click", handler); buttons.appendChild(b); }
+          nodeButton("查看输出", () => { outputDialogMeta.textContent = `${item.task_id.slice(0,8)}｜${node.node_code}`; outputJsonEl.textContent = safeJson((task.outputs || {})[node.node_code]); outputDialog.showModal(); });
+          const candidateId = ((task.outputs || {})[node.node_code] || {}).review_candidate_id;
+          if (!cancelled && node.node_code === "product_standardize" && candidateId) nodeButton("审核产品候选", () => { focusedProductReview = {productId:String(candidateId),taskId:item.task_id,nodeCode:node.node_code}; productStatusFilter.value="needs_manual_review,pending"; productQualityFilter.value=""; productBrandFilter.value=""; taskDetailDialog.close(); switchTab("identity"); switchIdentityTab("product"); });
+          if (!cancelled && node.node_code === "ocr_formula" && node.node_status === "need_review") nodeButton("修改 OCR", () => { activeOcrItem = {task_id:item.task_id,node_code:node.node_code,output:(task.outputs || {})[node.node_code]}; ocrDialogMeta.textContent = `${item.task_id.slice(0,8)}｜${node.node_code}`; ocrTextEl.value = textFromOutput(activeOcrItem.output); taskDetailDialog.close(); ocrDialog.showModal(); });
+          if (!cancelled && !item.mapping_mismatch && (["failed","need_review"].includes(node.node_status) || (node.node_code === "ingredient_extract" && node.node_status === "success" && (item.result_stage === "provisional" || item.overall_status === "provisional_ready")))) nodeButton("重新抽取", async () => { if (!window.confirm(`确认重新抽取“${node.node_name}”？`)) return; taskDetailDialog.close(); await runAction(async () => { await api(`/api/orchestrator/tasks/${encodeURIComponent(item.task_id)}/nodes/${encodeURIComponent(node.node_code)}/reextract`, {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({reason:"任务详情触发重新抽取"})}); if (node.node_status === "success") { showToast("已重排原料抽取任务"); return; } const dispatch = await api("/api/orchestrator/dispatch-call-sync", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({limit:1,task_id:item.task_id,node_codes:[node.node_code]})}); showToast(dispatch.scanned ? "当前节点已重新执行" : "节点已重置，等待执行"); }); });
+          nodes.appendChild(section);
         });
-        row.querySelector('[data-action="formal-formula"]').addEventListener("click", () => {
-          switchTab("identity"); switchIdentityTab("formula");
-          showToast(`请确认配方 ${item.formula_id}`);
-        });
-        row.querySelector('[data-action="formal-ingredients"]').addEventListener("click", () => {
-          ingredientFormulaFilter.value = String(item.formula_id);
-          switchTab("identity"); switchIdentityTab("ingredient");
-        });
-        row.querySelector('[data-action="formal-reextract"]').addEventListener("click", async () => {
-          await runAction(async () => {
-            await api(`/api/orchestrator/tasks/${item.task_id}/nodes/ingredient_extract/reextract`, {
-              method: "POST", headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ reason: "正式化审核发现原料粘连，重新抽取" }),
-            });
-            showToast("已重排原料抽取任务");
-          });
-        });
-        row.querySelector('[data-action="formal-run"]').addEventListener("click", async () => {
-          await runAction(async () => {
-            await api(`/api/orchestrator/tasks/${item.task_id}/formalize`, {
-              method: "POST", headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ formula_id: item.formula_id }),
-            });
-            showToast("已登记，当前流程结束且审核通过后自动重算");
-          });
-        });
-        rowsEl.appendChild(row);
-      });
+      } catch (error) { taskDetailBody.textContent = error instanceof Error ? error.message : "加载失败"; }
     }
 
     function renderIdentityItems(items) {
@@ -2976,25 +2890,20 @@
     }
 
     async function loadItems() {
+      const sequence = ++taskLoadSequence;
+      const view = activeNodeView;
+      const page = taskPage;
       refreshBtn.disabled = true;
       summaryEl.textContent = "正在加载...";
       try {
-        const path = activeNodeView === "formalization"
-          ? "/api/orchestrator/formalization-reviews?limit=100"
-          : activeNodeView === "cancelled"
-            ? "/api/orchestrator/reviews?limit=100&view=cancelled"
-            : "/api/orchestrator/reviews?limit=100&statuses=need_review,failed";
-        const data = await api(path);
-        if (activeNodeView === "formalization") renderFormalizationItems(data.items || []);
-        else renderItems(data.items || []);
+        const data = await api(`/api/orchestrator/task-dashboard?view=${encodeURIComponent(view)}&page=${page}`);
+        if (sequence !== taskLoadSequence) return;
+        renderDashboard(data.items || [], data.has_next);
       } catch (error) {
-        summaryEl.textContent = "加载失败";
-        rowsEl.innerHTML = "";
-        emptyEl.style.display = "block";
+        if (sequence !== taskLoadSequence) return;
+        summaryEl.textContent = "加载失败"; rowsEl.innerHTML = ""; emptyEl.style.display = "block";
         emptyEl.textContent = error instanceof Error ? error.message : "加载失败";
-      } finally {
-        refreshBtn.disabled = false;
-      }
+      } finally { if (sequence === taskLoadSequence) refreshBtn.disabled = false; }
     }
 
     async function loadIdentityItems() {
@@ -4340,27 +4249,16 @@
     });
 
     refreshBtn.addEventListener("click", loadItems);
-    nodeExceptionFilter.addEventListener("click", () => {
-      activeNodeView = "exceptions";
-      nodeExceptionFilter.classList.remove("secondary");
-      nodeFormalizationFilter.classList.add("secondary");
-      nodeCancelledFilter.classList.add("secondary");
+    taskViewFilters.addEventListener("click", event => {
+      const button = event.target.closest("button[data-view]");
+      if (!button) return;
+      activeNodeView = button.dataset.view; taskPage = 1;
+      taskViewFilters.querySelectorAll("button[data-view]").forEach(el => el.classList.toggle("secondary", el !== button));
       loadItems();
     });
-    nodeCancelledFilter.addEventListener("click", () => {
-      activeNodeView = "cancelled";
-      nodeCancelledFilter.classList.remove("secondary");
-      nodeExceptionFilter.classList.add("secondary");
-      nodeFormalizationFilter.classList.add("secondary");
-      loadItems();
-    });
-    nodeFormalizationFilter.addEventListener("click", () => {
-      activeNodeView = "formalization";
-      nodeFormalizationFilter.classList.remove("secondary");
-      nodeExceptionFilter.classList.add("secondary");
-      nodeCancelledFilter.classList.add("secondary");
-      loadItems();
-    });
+    taskPrev.addEventListener("click", () => { if (taskPage > 1) { taskPage--; loadItems(); } });
+    taskNext.addEventListener("click", () => { taskPage++; loadItems(); });
+    document.getElementById("taskDetailClose").addEventListener("click", () => taskDetailDialog.close());
     identityRefreshBtn.addEventListener("click", loadIdentityItems);
     brandCandidateRefresh.addEventListener("click", () => loadBrandCandidates({ initialize: true }));
     productIdentityRefreshBtn.addEventListener("click", () => {

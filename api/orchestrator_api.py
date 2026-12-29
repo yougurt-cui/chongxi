@@ -109,6 +109,17 @@ def orchestrator_get_task(task_id: str):
         return jsonify({"ok": False, "error": str(exc)}), 400
 
 
+@orchestrator_api.get("/task-dashboard")
+@admin_required
+def orchestrator_task_dashboard():
+    from services.pipeline_task_dashboard_service import list_tasks
+    try:
+        return jsonify(list_tasks(request.args.get("view", "attention"),
+                                  int(request.args.get("page", 1)))), 200
+    except Exception as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+
+
 @orchestrator_api.get("/reviews")
 def orchestrator_reviews():
     try:
