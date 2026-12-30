@@ -146,13 +146,21 @@ def _use_representative_images(items: list[dict[str, Any]]) -> None:
         item['main_images'] = [image] if image else []
 
 
-def search_catalog_products(query: str, *, limit: int = 20, representative_images: bool = False) -> dict[str, Any]:
+def search_catalog_products(query: str, *, limit: int = 20, representative_images: bool = False, page: int = 1) -> dict[str, Any]:
     """Interpret one free-text input and return standard product/formula candidates."""
     query = _clean(query, 255)
     if not query:
         raise ValueError("q \u4e0d\u80fd\u4e3a\u7a7a")
     limit = max(1, min(int(limit or 20), 50))
-    options = list_standardized_product_options(q="", limit=500).get("items", [])
+    page = max(1, int(page or 1))
+    options = []
+    offset = 0
+    while True:
+        batch = list_standardized_product_options(q="", limit=500, offset=offset).get("items", [])
+        options.extend(batch)
+        if len(batch) < 500:
+            break
+        offset += 500
     brand_aliases, product_aliases = _load_catalog_aliases()
     normalized_query = _compact(query)
 
@@ -217,12 +225,14 @@ def search_catalog_products(query: str, *, limit: int = 20, representative_image
                 value for value in ((brand_match or {}).get("matched_text"), product_match) if value
             ],
         })
-    suggestions.sort(key=lambda item: (-item["score"], item.get("label") or ""))
-    suggestions = suggestions[:limit]
-    if representative_images:
-        _use_representative_images(suggestions)
+    suggestions.sort(key=lambda item: (-item["score"], item.get("label") or "", int(item.get("formula_id") or 0)))
     top_score = suggestions[0]["score"] if suggestions else 0.0
     next_score = suggestions[1]["score"] if len(suggestions) > 1 else 0.0
+    start = (page - 1) * limit
+    has_more = len(suggestions) > start + limit
+    suggestions = suggestions[start:start + limit]
+    if representative_images:
+        _use_representative_images(suggestions)
     return {
         "ok": True,
         "query": query,
@@ -233,6 +243,7 @@ def search_catalog_products(query: str, *, limit: int = 20, representative_image
             "confidence": round(max((strongest_brand or {}).get("score", 0), top_score), 5),
         },
         "count": len(suggestions),
+        "page": page, "has_more": has_more,
         "suggestions": suggestions,
         "brand_suggestions": sorted(detected_brands.values(), key=lambda row: -row["score"])[:5],
         "needs_confirmation": not suggestions or top_score < 0.9 or (next_score and top_score - next_score < 0.08),
@@ -517,16 +528,28 @@ def get_product_ingredient_analysis(matched: dict[str, Any] | None) -> dict[str,
     }
 
 
-def list_catalog_products_by_brand(brand: str, *, query: str = "", limit: int = 50, representative_images: bool = False) -> dict[str, Any]:
+def list_catalog_products_by_brand(brand: str, *, query: str = "", limit: int = 50, representative_images: bool = False, page: int = 1) -> dict[str, Any]:
     brand = _clean(brand, 255)
     query = _clean(query, 255)
-    if not brand:
-        raise ValueError("brand 不能为空")
     limit = max(1, min(int(limit or 50), 100))
-    items = list_standard_product_candidates(brand, product=query, limit=limit)
+    page = max(1, int(page or 1))
+    # Score availability is applied after SQL retrieval. Fetch raw batches until
+    # enough eligible results are available, so filtering never skips a page.
+    needed = page * limit + 1
+    eligible = []
+    offset = 0
+    while len(eligible) < needed:
+        batch = list_standardized_product_options(brand=brand, q=query, limit=500, offset=offset).get("items", [])
+        eligible.extend(item for item in batch if item.get("compare_available"))
+        if len(batch) < 500:
+            break
+        offset += len(batch)
+    start = (page - 1) * limit
+    items = eligible[start:start + limit]
     if representative_images:
         _use_representative_images(items)
-    return {"ok": True, "brand": brand, "count": len(items), "items": items}
+    return {"ok": True, "brand": brand, "count": len(items), "page": page,
+            "has_more": len(eligible) > start + limit, "items": items}
 
 
 def get_catalog_product_ingredients(payload: dict[str, Any]) -> dict[str, Any]:

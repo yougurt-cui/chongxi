@@ -869,6 +869,7 @@ def products_by_brand():
             query=request.args.get("q", ""),
             limit=int(request.args.get("limit") or 50),
             representative_images=True,
+            page=int(request.args.get("page") or 1),
         ))
         response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
         response.headers["Pragma"] = "no-cache"
@@ -887,6 +888,7 @@ def search_products():
             request.args.get("q", ""),
             limit=int(request.args.get("limit") or 20),
             representative_images=True,
+            page=int(request.args.get("page") or 1),
         ))
         response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
         return response, 200

@@ -961,6 +961,7 @@ def list_standardized_product_options(
     brand: str = "",
     compare_available: str | bool | None = None,
     limit: int = 200,
+    offset: int = 0,
 ) -> dict[str, Any]:
     """Return active products from the standardized brand/product/formula masters."""
     init_standardization_db()
@@ -993,7 +994,7 @@ def list_standardized_product_options(
     if origin:
         where.append("b.origin_type = %s")
         params.append(origin)
-    params.append(limit)
+    params.extend([limit, max(0, int(offset or 0))])
 
     with _connect_csv(autocommit=True) as conn:
         with conn.cursor() as cursor:
@@ -1028,8 +1029,8 @@ def list_standardized_product_options(
                 LEFT JOIN catfood_formula_feature_input fi
                   ON fi.formula_id = f.formula_id
                 WHERE {" AND ".join(where)}
-                ORDER BY b.standard_brand_name, p.display_name, f.formula_version DESC
-                LIMIT %s
+                ORDER BY b.standard_brand_name, p.display_name, f.formula_version DESC, f.formula_id
+                LIMIT %s OFFSET %s
                 """,
                 params,
             )

@@ -22,9 +22,37 @@ class MiniProgramFoodChangeServiceTest(unittest.TestCase):
     def test_brand_only_does_not_guess_a_product(self):
         self.assertIsNone(service.match_catalog_product("皇家", ""))
 
-    def test_product_list_requires_brand(self):
-        with self.assertRaisesRegex(ValueError, "brand 不能为空"):
-            service.list_catalog_products_by_brand("")
+    def test_product_list_pages_all_brands_after_availability_filter(self):
+        raw = [{"formula_id": i, "compare_available": i % 2 == 0} for i in range(1, 526)]
+        def options(**kwargs):
+            offset, limit = kwargs["offset"], kwargs["limit"]
+            self.assertEqual(kwargs["brand"], "")
+            return {"items": raw[offset:offset + limit]}
+        with patch.object(service, "list_standardized_product_options", side_effect=options):
+            first = service.list_catalog_products_by_brand("", limit=20, page=1)
+            second = service.list_catalog_products_by_brand("", limit=20, page=2)
+            late = service.list_catalog_products_by_brand("", limit=20, page=13)
+            last = service.list_catalog_products_by_brand("", limit=20, page=14)
+        self.assertEqual([x["formula_id"] for x in first["items"]], list(range(2, 42, 2)))
+        self.assertEqual([x["formula_id"] for x in second["items"]], list(range(42, 82, 2)))
+        self.assertEqual([x["formula_id"] for x in late["items"]], list(range(482, 522, 2)))
+        self.assertEqual([x["formula_id"] for x in last["items"]], [522, 524])
+        self.assertTrue(first["has_more"])
+        self.assertFalse(last["has_more"])
+
+    def test_search_pagination_preserves_sorted_results(self):
+        options = [{"brand_id": 1, "brand": "皇家", "product_id": i,
+                    "product_name": f"猫粮{i:02}", "formula_id": i,
+                    "label": f"皇家 猫粮{i:02}"} for i in range(1, 7)]
+        with (patch.object(service, "list_standardized_product_options", return_value={"items": options}),
+              patch.object(service, "_load_catalog_aliases", return_value=({}, {}))):
+            first = service.search_catalog_products("皇家", limit=2, page=1)
+            second = service.search_catalog_products("皇家", limit=2, page=2)
+            last = service.search_catalog_products("皇家", limit=2, page=3)
+        ids = [row["formula_id"] for group in (first, second, last) for row in group["suggestions"]]
+        self.assertEqual(ids, list(range(1, 7)))
+        self.assertTrue(first["has_more"])
+        self.assertFalse(last["has_more"])
 
     def test_search_splits_brand_alias_from_product_text(self):
         options = [
